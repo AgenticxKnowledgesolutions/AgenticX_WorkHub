@@ -95,6 +95,10 @@ class JobsAndBackupTest(TestCase):
             self.assertEqual(r.status_code, 200)
             self.assertEqual(r.json()['errors'], [])
             self.assertIn('meeting_reminders', r.json())
+            with mock.patch.object(server_jobs, 'run_backup_if_due', return_value=None):
+                self.assertEqual(self.client.post(url + '?key=s3cret').status_code, 200)            # in the address
+                self.assertEqual(self.client.post(url, HTTP_X_JOBS_TOKEN='s3cret  ').status_code, 200)  # stray spaces
+            self.assertEqual(self.client.post(url + '?key=nope').status_code, 403)
 
     def test_health_check_ignores_host_and_https_rules(self):
         r = self.client.get('/api/v1/server/health/', HTTP_HOST='10.0.0.7')

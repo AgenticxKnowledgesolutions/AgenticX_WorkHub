@@ -1,7 +1,7 @@
 """Hosting helpers (Render free plan, 10 Dec 2026).
 
 - GET  /api/v1/server/health/          public, tiny: "ok" (Render's health check).
-- POST /api/v1/server/jobs/            outside timer, header X-Jobs-Token = settings.JOBS_TOKEN.
+- POST /api/v1/server/jobs/            outside timer: header X-Jobs-Token or ?key= equal to settings.JOBS_TOKEN.
 - GET  /api/v1/admin-tools/backups/            Admin: list of nightly backups.
 - GET  /api/v1/admin-tools/backups/<name>/     Admin: download one (encrypted file).
 """
@@ -33,7 +33,8 @@ class RunJobsView(views.APIView):
 
     def post(self, request):
         expected = settings.JOBS_TOKEN
-        given = request.headers.get('X-Jobs-Token', '')
+        # Header X-Jobs-Token, or ?key= in the address (some timer services don't send headers reliably).
+        given = (request.headers.get('X-Jobs-Token') or request.query_params.get('key') or '').strip()
         if not expected:
             raise NotFound()                       # switched off unless JOBS_TOKEN is set
         if not hmac.compare_digest(given.encode(), expected.encode()):
