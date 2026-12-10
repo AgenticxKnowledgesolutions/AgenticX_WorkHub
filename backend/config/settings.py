@@ -55,6 +55,9 @@ if not DEBUG and (not SECRET_KEY or SECRET_KEY == _DEV_KEY or SECRET_KEY.startsw
     raise ImproperlyConfigured('Set a long random SECRET_KEY in backend/.env before running with DEBUG=False.')
 
 ALLOWED_HOSTS = [h.strip() for h in os.environ.get('ALLOWED_HOSTS', '*' if DEBUG else '').split(',') if h.strip()]
+# Render gives every site an address like agenticx-workhub.onrender.com; allow it automatically.
+if os.environ.get('RENDER_EXTERNAL_HOSTNAME') and '*' not in ALLOWED_HOSTS:
+    ALLOWED_HOSTS.append(os.environ['RENDER_EXTERNAL_HOSTNAME'])
 if not DEBUG and (not ALLOWED_HOSTS or '*' in ALLOWED_HOSTS):
     from django.core.exceptions import ImproperlyConfigured
     raise ImproperlyConfigured('Set ALLOWED_HOSTS (e.g. workhub.agenticx.co.in) in backend/.env before running with DEBUG=False.')
@@ -100,6 +103,7 @@ INSTALLED_APPS = [
 ]
 
 MIDDLEWARE = [
+    'config.health.HealthCheckMiddleware',          # Render's health check, before host/https checks
     'corsheaders.middleware.CorsMiddleware',
     'django.middleware.security.SecurityMiddleware',
     'whitenoise.middleware.WhiteNoiseMiddleware',   # serves the page files (frontend/dist) fast when hosted
@@ -157,6 +161,11 @@ else:
         }
     }
 
+# Online database (Render free hosting, 10 Dec 2026): DATABASE_URL wins over the settings above.
+if os.environ.get('DATABASE_URL', '').strip():
+    from config.dburl import parse_database_url
+    DATABASES = {'default': parse_database_url(os.environ['DATABASE_URL'])}
+
 AUTH_USER_MODEL = 'accounts.User'
 
 AUTH_PASSWORD_VALIDATORS = [
@@ -185,6 +194,27 @@ MEDIA_ROOT = BASE_DIR / 'media'
 PRIVATE_FILES_ROOT = Path(os.environ.get('PRIVATE_FILES_ROOT', BASE_DIR / 'private_files'))
 DOCUMENT_MAX_BYTES = 10 * 1024 * 1024  # 10 MB (requirement 4.12)
 
+# Render free hosting (10 Dec 2026): Render's own disk is wiped on every restart, so documents and the
+# daily backups are kept in a PRIVATE Supabase Storage bucket (S3-compatible). Set all four to switch on:
+#   S3_BUCKET, S3_ENDPOINT_URL (https://<project>.supabase.co/storage/v1/s3), S3_ACCESS_KEY, S3_SECRET_KEY
+# (+ S3_REGION, e.g. ap-southeast-1 = Singapore, same place as the Render site). Without them files stay in PRIVATE_FILES_ROOT on this computer.
+DOCUMENT_S3 = None
+if all(os.environ.get(k) for k in ('S3_BUCKET', 'S3_ENDPOINT_URL', 'S3_ACCESS_KEY', 'S3_SECRET_KEY')):
+    DOCUMENT_S3 = {
+        'bucket_name': os.environ['S3_BUCKET'],
+        'endpoint_url': os.environ['S3_ENDPOINT_URL'].rstrip('/'),
+        'access_key': os.environ['S3_ACCESS_KEY'],
+        'secret_key': os.environ['S3_SECRET_KEY'],
+        'region_name': os.environ.get('S3_REGION', 'ap-southeast-1'),
+        'default_acl': None,            # private: files are only sent through the checked download
+        'querystring_auth': True,
+        'file_overwrite': False,
+        'addressing_style': 'path',
+        'signature_version': 's3v4',
+    }
+# Large photos (JPG/PNG) are made smaller on upload to save storage space.
+IMAGE_MAX_SIDE = int(os.environ.get('IMAGE_MAX_SIDE', '2000'))
+
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
 # Page files built by Vite (frontend/dist: /assets/..., /agenticx-logo.png) served by WhiteNoise.
@@ -201,7 +231,10 @@ CACHES = {
 
 # Error log (8 Dec 2026): backend/logs/workhub.log (rotated, 5 x 2 MB) + the console.
 LOG_DIR = Path(os.environ.get('LOG_DIR', BASE_DIR / 'logs'))
-LOG_DIR.mkdir(parents=True, exist_ok=True)
+# Render: the disk is temporary, so only the console (Render's "Logs" screen) is used (LOG_TO_FILE=False).
+LOG_TO_FILE = os.environ.get('LOG_TO_FILE', 'True').lower() in ('true', '1', 'yes')
+if LOG_TO_FILE:
+    LOG_DIR.mkdir(parents=True, exist_ok=True)
 LOGGING = {
     'version': 1,
     'disable_existing_loggers': False,
@@ -213,8 +246,8 @@ LOGGING = {
                  'level': 'WARNING', 'delay': True},
     },
     'loggers': {
-        'django': {'handlers': ['console', 'file'], 'level': 'INFO'},
-        'apps': {'handlers': ['console', 'file'], 'level': 'INFO'},
+        'django': {'handlers': ['console', 'file'] if LOG_TO_FILE else ['console'], 'level': 'INFO'},
+        'apps': {'handlers': ['console', 'file'] if LOG_TO_FILE else ['console'], 'level': 'INFO'},
     },
 }
 
@@ -247,6 +280,11 @@ CORS_ALLOW_CREDENTIALS = True
 #   SITE_URL=https://workhub.agenticx.co.in   (the address people open in the browser)
 # ---------------------------------------------------------------------------
 EMAIL_BACKEND = os.environ.get('EMAIL_BACKEND', 'apps.accounts.mail_backend.ReadableFileEmailBackend')
+# Render free hosting blocks normal email sending (SMTP), so email goes through Brevo's web service
+# (free, 300 a day). Set BREVO_API_KEY (and DEFAULT_FROM_EMAIL with the sender verified in Brevo).
+BREVO_API_KEY = os.environ.get('BREVO_API_KEY', '').strip()
+if BREVO_API_KEY:
+    EMAIL_BACKEND = 'apps.accounts.brevo_backend.BrevoEmailBackend'
 EMAIL_FILE_PATH = BASE_DIR / 'sent_emails'
 EMAIL_HOST = os.environ.get('EMAIL_HOST', '')
 EMAIL_PORT = int(os.environ.get('EMAIL_PORT', '587'))
@@ -258,6 +296,13 @@ SITE_URL = os.environ.get('SITE_URL', 'http://127.0.0.1:8000').rstrip('/')
 # "Set your password" links in invitation emails stop working after 3 days.
 PASSWORD_RESET_TIMEOUT = 3 * 24 * 60 * 60
 
+
+# Timed jobs on Render free hosting (10 Dec 2026): an outside timer (cron-job.org) calls
+# POST /api/v1/server/jobs/ with the header X-Jobs-Token: <JOBS_TOKEN> every 5 minutes. That keeps the
+# site awake and runs reminders, no-check-in marking and the nightly backup. Empty = switched off.
+JOBS_TOKEN = os.environ.get('JOBS_TOKEN', '').strip()
+BACKUP_HOUR = int(os.environ.get('BACKUP_HOUR', '20'))      # nightly backup from 8 PM (India time)
+BACKUP_KEEP_DAYS = int(os.environ.get('BACKUP_KEEP_DAYS', '30'))
 
 # A login that is not used for this many days ends; the person logs in again (2 Dec 2026).
 LOGIN_IDLE_DAYS = int(os.environ.get('LOGIN_IDLE_DAYS', '7'))

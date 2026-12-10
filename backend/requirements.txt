@@ -8,3 +8,6 @@ psycopg2-binary==2.9.13    # PostgreSQL database driver
 cryptography==51.0.1       # encrypts PAN / bank account numbers in the database
 whitenoise==6.12.0           # serves the built page files when hosted
 gunicorn==23.0.0; sys_platform != "win32"   # web server on the Linux hosting server
+django-storages[s3]==1.14.6  # documents + backups in private online storage (Supabase) when hosted
+boto3==1.44.22               # used by django-storages to talk to the storage
+Pillow==11.0.0               # makes large photos smaller on upload

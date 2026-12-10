@@ -1,0 +1,43 @@
+# Render Blueprint for AgenticX WorkHub (free plan, 10 Dec 2026).
+# Render -> New -> Blueprint -> pick this repository. Values marked "sync: false" are typed in
+# Render's screen (they are private and never stored in GitHub).
+services:
+  - type: web
+    name: agenticx-workhub
+    runtime: docker
+    plan: free
+    region: singapore
+    branch: main
+    autoDeploy: true
+    healthCheckPath: /api/v1/server/health/
+    envVars:
+      - key: SECRET_KEY
+        generateValue: true
+      - key: ALLOWED_HOSTS
+        sync: false          # e.g. workhub.agenticx.co.in,agenticx-workhub.onrender.com
+      - key: SITE_URL
+        sync: false          # e.g. https://workhub.agenticx.co.in
+      - key: DATABASE_URL
+        sync: false          # Supabase "Session pooler" connection string
+      - key: FIELD_ENCRYPTION_KEY
+        sync: false          # keep a safe copy: needed to read bank/PAN numbers and backups
+      - key: S3_BUCKET
+        sync: false
+      - key: S3_ENDPOINT_URL
+        sync: false
+      - key: S3_REGION
+        sync: false
+      - key: S3_ACCESS_KEY
+        sync: false
+      - key: S3_SECRET_KEY
+        sync: false
+      - key: BREVO_API_KEY
+        sync: false
+      - key: DEFAULT_FROM_EMAIL
+        sync: false          # AgenticX WorkHub <the sender address verified in Brevo>
+      - key: JOBS_TOKEN
+        generateValue: true
+      - key: FIRST_ADMIN_NAME
+        sync: false
+      - key: FIRST_ADMIN_EMAIL
+        sync: false

@@ -10,7 +10,7 @@ from rest_framework.response import Response
 
 from django.conf import settings
 
-from apps.accounts.emails import send_login_invite, send_profile_updated, set_password_link
+from apps.accounts.emails import real_email_on, send_login_invite, send_profile_updated, set_password_link
 from apps.accounts.models import User
 from .models import Department, Designation, Employee
 from .serializers import DepartmentSerializer, DesignationSerializer, EmployeeSerializer
@@ -254,7 +254,7 @@ class EmployeeViewSet(viewsets.ModelViewSet):
         emp = self.get_object()
         if not (is_director(request.user) or is_admin(request.user))                 or not can_manage(request.user, emp.user.role if emp.user else 'intern'):
             raise PermissionDenied('The Director gets login links; the Admin gets them only for Directors.')
-        if 'smtp' in settings.EMAIL_BACKEND.lower():
+        if real_email_on():
             raise ValidationError({'detail': 'Email is set up, so use "Resend" to email the link instead.'})
         if not emp.user or emp.employment_status != 'ACTIVE':
             raise ValidationError({'detail': 'This employee is not active.'})

@@ -3,7 +3,7 @@
     python manage.py send_test_email someone@example.com
 """
 from django.conf import settings
-from apps.accounts.emails import send_test
+from apps.accounts.emails import real_email_on, send_test
 from django.core.management.base import BaseCommand, CommandError
 
 
@@ -15,7 +15,7 @@ class Command(BaseCommand):
 
     def handle(self, to, **opts):
         backend = settings.EMAIL_BACKEND
-        if 'smtp' not in backend.lower():
+        if not real_email_on():
             raise CommandError('Real email is not switched on (no backend/email.env found, or EMAIL_BACKEND is not smtp). '
                                'Emails are still only saved as files in backend/sent_emails/.')
         if not settings.EMAIL_HOST_USER or not settings.EMAIL_HOST_PASSWORD:

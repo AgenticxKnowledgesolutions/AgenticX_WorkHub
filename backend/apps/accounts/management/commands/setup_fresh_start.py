@@ -17,7 +17,7 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 from django.utils import timezone
 
-from apps.accounts.emails import send_login_invite, set_password_link
+from apps.accounts.emails import real_email_on, send_login_invite, set_password_link
 from apps.accounts.models import User
 from apps.audit.recorder import log_event
 
@@ -78,7 +78,7 @@ class Command(BaseCommand):
         self.stdout.write(self.style.SUCCESS(f'Admin created: {name} ({emp.employee_id}, {email}).'))
         try:
             send_login_invite(user, emp, 'welcome')
-            sent = 'smtp' in settings.EMAIL_BACKEND.lower()
+            sent = real_email_on()
             self.stdout.write('Welcome email sent.' if sent else 'Email is not set up: the welcome email was only saved as a file.')
         except Exception as exc:
             self.stdout.write(self.style.WARNING(f'The welcome email could not be sent: {exc}'))

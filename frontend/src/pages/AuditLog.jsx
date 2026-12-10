@@ -1,7 +1,9 @@
 import React, { useState, useEffect } from 'react';
 import { api } from '../services/api';
 import { useAuth } from '../context/AuthContext';
-import { ShieldAlert, RefreshCw, ChevronDown, ChevronRight, Lock } from 'lucide-react';
+import { ShieldAlert, RefreshCw, ChevronDown, ChevronRight, Lock, DatabaseBackup, Download } from 'lucide-react';
+import Modal from '../components/Modal';
+import { ui } from '../components/DialogProvider';
 
 // Audit log (requirement 4.13): Admin only (owner, 9 Dec 2026), read only.
 // Shows who did what, to which record and when. Opening an entry shows only the details that
@@ -116,9 +118,12 @@ export default function AuditLog() {
           </div>
           <p className="text-xs text-slate-500 mt-1">Every login and every change in WorkHub: who did what, and when. Click an entry to see what changed. Entries can't be edited or deleted.</p>
         </div>
-        <button onClick={() => load()} className="p-2 rounded-xl text-slate-600 bg-slate-100 hover:bg-slate-200 border border-slate-200 self-start" title="Refresh">
-          <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
-        </button>
+        <div className="flex items-center gap-2 self-start">
+          <BackupsButton />
+          <button onClick={() => load()} className="p-2 rounded-xl text-slate-600 bg-slate-100 hover:bg-slate-200 border border-slate-200" title="Refresh">
+            <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+          </button>
+        </div>
       </div>
 
       <form onSubmit={(e) => { e.preventDefault(); load(); }} className="bg-white p-3 rounded-xl border border-slate-200 shadow-sm flex flex-wrap items-center gap-2">
@@ -204,5 +209,62 @@ export default function AuditLog() {
         </div>
       )}
     </div>
+  );
+}
+
+// Nightly backups (hosting, 10 Dec 2026): the Admin downloads a copy now and then (e.g. monthly) and keeps
+// it outside OneDrive. The files are encrypted; restoring needs the same FIELD_ENCRYPTION_KEY.
+function BackupsButton() {
+  const [open, setOpen] = useState(false);
+  const [data, setData] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const load = () => api.getBackups().then(setData).catch((e) => ui.toast.error(e.message));
+  const show = () => { setOpen(true); load(); };
+  const makeNow = async () => {
+    setBusy(true);
+    try { setData({ ...data, ...(await api.makeBackup()) }); ui.toast.success('Backup saved.'); }
+    catch (e) { ui.toast.error(e.message); } finally { setBusy(false); }
+  };
+  const size = (b) => (b == null ? '' : b > 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`);
+  return (
+    <>
+      <button onClick={show} className="px-3 py-2 rounded-xl text-xs font-semibold text-slate-700 bg-white hover:bg-slate-50 border border-slate-200 inline-flex items-center gap-1.5">
+        <DatabaseBackup className="w-4 h-4 text-blue-600" /> Backups
+      </button>
+      {open && (
+        <Modal isOpen={open} title="Backups" onClose={() => setOpen(false)} maxWidth="max-w-lg">
+          <div className="space-y-4 text-sm">
+            <p className="text-xs text-slate-500">
+              A full copy of all WorkHub data is saved every night{data ? ` and kept for ${data.keep_days} days` : ''}.
+              Download one about once a month and keep it safe (not in OneDrive). The files are locked with the
+              server's encryption key, so they are useless to anyone without it.
+            </p>
+            {!data ? <p className="text-xs text-slate-400">Loading…</p> : data.backups.length === 0 ? (
+              <p className="text-xs text-slate-500 bg-slate-50 rounded-lg p-3">No backups yet. The first one is made tonight, or press "Back up now".</p>
+            ) : (
+              <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl max-h-72 overflow-y-auto">
+                {data.backups.map((b) => (
+                  <div key={b.name} className="flex items-center justify-between gap-3 px-3 py-2">
+                    <div>
+                      <div className="text-xs font-semibold text-slate-900">{b.date}</div>
+                      <div className="text-[11px] text-slate-400">{size(b.size)}</div>
+                    </div>
+                    <button onClick={() => api.downloadBackup(b.name).catch((e) => ui.toast.error(e.message))}
+                      className="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 inline-flex items-center gap-1">
+                      <Download className="w-3.5 h-3.5" /> Download
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+            <div className="flex justify-end">
+              <button onClick={makeNow} disabled={busy} className="px-3 py-2 rounded-xl text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-50">
+                {busy ? 'Saving…' : 'Back up now'}
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
+    </>
   );
 }

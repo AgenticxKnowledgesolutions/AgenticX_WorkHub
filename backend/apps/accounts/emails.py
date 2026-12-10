@@ -210,3 +210,9 @@ def send_test(to):
           paragraphs=[f'This is a test message from {PRODUCT}. If you can read this, email sending is set up correctly.'],
           details=[('Sent from', settings.DEFAULT_FROM_EMAIL), ('Links in emails point to', settings.SITE_URL)],
           button=(f'Open {PRODUCT}', f'{settings.SITE_URL}/'))
+
+
+def real_email_on():
+    """True when emails are really sent (Gmail/SMTP on a normal server, or Brevo on Render)."""
+    backend = settings.EMAIL_BACKEND.lower()
+    return 'smtp' in backend or 'brevo' in backend

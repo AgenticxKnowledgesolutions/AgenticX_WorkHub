@@ -256,6 +256,23 @@ export const api = {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   },
 
+  // Nightly backups (Admin, hosting 10 Dec 2026)
+  getBackups: () => request('/admin-tools/backups/'),
+  makeBackup: () => request('/admin-tools/backups/', { method: 'POST' }),
+  downloadBackup: async (name) => {
+    const res = await fetch(`${API_BASE}/admin-tools/backups/${encodeURIComponent(name)}/`, { headers: getAuthHeader() });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      throw new Error(data.detail || 'Download failed.');
+    }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  },
+
   // Payroll (owner, 3 Dec 2026): Admin manages; everyone sees their own pay
   getMySalary: () => request('/payroll/summary/me/'),
   getPayrollAdminSummary: () => request('/payroll/summary/admin/'),

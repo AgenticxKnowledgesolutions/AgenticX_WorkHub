@@ -21,6 +21,10 @@ class PrivateStorage(FileSystemStorage):
 
 def get_private_storage():
     # A function (not a fixed path) so database migrations don't contain this computer's folder path.
+    # Hosted on Render (10 Dec 2026): a private Supabase Storage bucket (settings.DOCUMENT_S3).
+    if getattr(settings, 'DOCUMENT_S3', None):
+        from storages.backends.s3 import S3Storage
+        return S3Storage(**settings.DOCUMENT_S3)
     return PrivateStorage()
 
 

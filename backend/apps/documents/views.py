@@ -14,6 +14,7 @@ from apps.accounts.permissions import get_employee, hide_admin_attendance
 from apps.audit.recorder import log_event
 from apps.employees.models import Employee
 from .models import DocumentCategory, DocumentFile
+from .images import shrink_image
 from .serializers import DocumentCategorySerializer, DocumentFileSerializer, CONTENT_TYPES
 
 # Documents (requirement 4.12; owner decisions 26 Nov 2026):
@@ -128,6 +129,7 @@ class DocumentFileViewSet(viewsets.ModelViewSet):
                 owner = me
             extra.update(owner_employee=owner, access_role='ADMIN', category=None)
         ext = os.path.splitext(upload.name)[1].lower()
+        upload = shrink_image(upload)    # big photos made smaller (storage space when hosted)
         serializer.save(file=upload, original_name=os.path.basename(upload.name)[:255],
                         content_type=CONTENT_TYPES.get(ext, 'application/octet-stream'),
                         file_size=upload.size, uploaded_by=user, **extra)
@@ -189,7 +191,7 @@ class DocumentFileViewSet(viewsets.ModelViewSet):
             raise NotFound('This document has no file.')
         try:
             fh = doc.file.open('rb')
-        except FileNotFoundError:
+        except Exception:   # missing on this computer's disk or in the online storage
             raise NotFound('The file is missing from storage. Please contact the Director.')
         log_event('Document downloaded', 'Documents', doc.pk, str(doc), request=request,
                   details=f'{doc.get_kind_display()}: {doc.original_name}')

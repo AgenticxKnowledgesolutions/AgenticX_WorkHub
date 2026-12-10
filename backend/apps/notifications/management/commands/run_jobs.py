@@ -15,12 +15,14 @@ class Command(BaseCommand):
         while True:
             close_old_connections()
             try:
-                from apps.notifications.reminders import send_due_meeting_reminders
-                from apps.attendance.no_checkin import mark_no_checkin
-                r = send_due_meeting_reminders()
-                n = mark_no_checkin(force=True)
-                if r or n or not opts['loop']:
-                    self.stdout.write(f'{r} meeting reminder(s), {n} no-check-in day(s) marked.')
+                from django.conf import settings
+                from apps.accounts.server_jobs import run_due_jobs
+                # nightly backup only when files live in online storage (hosting), not on this computer
+                res = run_due_jobs(with_backup=bool(settings.DOCUMENT_S3))
+                r, n = res['meeting_reminders'], res['no_checkin_marked']
+                if r or n or res['backup'] or not opts['loop']:
+                    self.stdout.write(f"{r} meeting reminder(s), {n} no-check-in day(s) marked"
+                                      f"{', backup ' + res['backup'] if res['backup'] else ''}.")
             except Exception as e:  # keep looping
                 self.stderr.write(f'Job error: {e}')
             if not opts['loop']:
