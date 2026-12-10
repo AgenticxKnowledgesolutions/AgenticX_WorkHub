@@ -1,0 +1,10 @@
+# AgenticX WorkHub - Python packages for the server (backend).
+# Install with:  pip install -r requirements.txt
+Django==6.1.1
+djangorestframework==3.18.1
+django-cors-headers==4.9.0
+openpyxl==3.1.5            # Excel (.xlsx) student import
+psycopg2-binary==2.9.13    # PostgreSQL database driver
+cryptography==51.0.1       # encrypts PAN / bank account numbers in the database
+whitenoise==6.12.0           # serves the built page files when hosted
+gunicorn==23.0.0; sys_platform != "win32"   # web server on the Linux hosting server

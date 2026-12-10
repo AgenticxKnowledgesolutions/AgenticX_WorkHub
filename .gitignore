@@ -1,0 +1,45 @@
+# Secrets and local data - never commit
+backend/.env
+backend/email.env
+.env
+*.env.local
+backend/db.sqlite3
+*.sqlite3
+backend/logs/
+*.log
+backend/sent_emails/
+backend/media/
+
+# Python
+__pycache__/
+*.pyc
+backend/staticfiles/
+
+# Frontend
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Backups
+*.zip
+backend/private_files/
+
+# Keys and secrets
+*.key
+*.pem
+backend/workhub_data*.json
+
+# Private working notes (staff names, office details)
+CLAUDE.md
+
+# Kept on this computer only (owner, 10 Dec 2026: push only backend + frontend)
+docs/
+scripts/
+run_workhub.bat
+*.docx
