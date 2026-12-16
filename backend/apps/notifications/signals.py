@@ -17,6 +17,7 @@ The person who does the action is never notified about it themselves.
 from django.db.models.signals import pre_save, post_save, m2m_changed
 
 from .services import notify, leaders, user_of, CLASSES_LINK
+from apps.accounts.timefmt import ampm
 
 
 def _d(day):
@@ -32,7 +33,7 @@ def _d(day):
 def _t(value):
     """Time as '14:00' (accepts a time or '14:00:00' text)."""
     if hasattr(value, 'strftime'):
-        return value.strftime('%H:%M')
+        return ampm(value)
     return str(value or '')[:5]
 
 
@@ -174,7 +175,7 @@ def batch_trainers_changed(sender, instance, action, pk_set, reverse=False, **kw
 # ---------------- Meetings ----------------
 def _meeting_when(m):
     from django.utils import timezone
-    return timezone.localtime(m.date_time).strftime('%d %b %Y, %H:%M')
+    return f"{timezone.localtime(m.date_time):%d %b %Y}, {ampm(timezone.localtime(m.date_time))}"
 
 
 def meeting_saved(sender, instance, created, raw=False, **kw):

@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { ampm, clockTime } from '../utils/dates';
 import { useAuth } from '../context/AuthContext';
 import { api } from '../services/api';
 import { ui } from '../components/DialogProvider';
@@ -18,7 +19,7 @@ const fmt = (d) => d.toLocaleDateString('en-CA');
 const todayStr = () => fmt(new Date());
 const fmtDate = (d) => new Date(`${d}T00:00:00`).toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
 const fmtShort = (d) => new Date(`${d}T00:00:00`).toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' });
-const fmtTime = (t) => new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+const fmtTime = (t) => clockTime(t);
 const shiftDate = (d, n) => { const x = new Date(`${d}T00:00:00`); x.setDate(x.getDate() + n); return fmt(x); };
 
 const input = 'w-full px-3 py-2.5 text-sm border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 bg-white';
@@ -84,7 +85,7 @@ function ReportBody({ r }) {
         <div className="mt-4 p-3.5 rounded-xl bg-emerald-50/70 border border-emerald-200 flex gap-3">
           <span className="w-8 h-8 rounded-full bg-emerald-600 text-white text-[11px] font-bold flex items-center justify-center flex-shrink-0">{(r.reviewed_by_name || 'R').split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase()}</span>
           <div className="min-w-0">
-            <div className="text-xs font-bold text-emerald-900">{r.reviewed_by_name || 'Reviewer'} <span className="font-normal text-emerald-700">reviewed this · {new Date(r.reviewed_at).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</span></div>
+            <div className="text-xs font-bold text-emerald-900">{r.reviewed_by_name || 'Reviewer'} <span className="font-normal text-emerald-700">reviewed this · {new Date(r.reviewed_at).toLocaleString([], { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', hour12: true })}</span></div>
             <p className="text-sm text-emerald-900 mt-0.5">{r.review_comment || 'Reviewed, no comment.'}</p>
           </div>
         </div>
@@ -193,7 +194,7 @@ export default function DailyReports() {
   const tabs = isAdmin
     ? [['team', 'Team reports'], ['missing', 'Missing reports']]
     : isDirector
-      ? [['team', 'Team reports'], ['missing', 'Missing reports'], ['mine', 'My report'], ['history', 'My past reports']]
+      ? [['team', 'Team reports'], ['missing', 'Missing reports']]   // owner, 16 Dec 2026: the Director no longer sends a report
       : [['mine', "Today's report"], ['history', 'My past reports']];
   const valid = tabs.map(([id]) => id);
   const [tab, setTab] = useState(() => { const t = new URLSearchParams(window.location.search).get('tab'); return valid.includes(t) ? t : valid[0]; });
@@ -207,9 +208,9 @@ export default function DailyReports() {
     ? !['director', 'admin'].includes(r.employee_role) && r.employee_id_code !== user?.employee_id
     : isAdmin && r.employee_role === 'director');
   const subtitle = isAdmin
-    ? "Everyone except the Admin sends a report on working days. You review the Director's report."
+    ? 'Staff send a report on working days and the Director reviews them. The Director and Admin do not send one.'
     : isDirector
-      ? 'Review your team’s reports and send your own. Your report is reviewed by the Admin.'
+      ? 'Review your team’s reports. The Director and Admin do not need to send one.'
       : 'Send a short report of your work every working day, before you finish.';
 
   return (
@@ -356,7 +357,7 @@ function TeamView({ section, adminMode, canReview, ownCode, onShowMissing, onSho
 
       {section === 'team' && adminMode && (
         <>
-          <Card title="Director's report" sub={dirReports.length ? (dirReports.some((r) => !r.reviewed_at) ? 'Waiting for your review' : 'Reviewed') : dirMissing.length ? 'Not sent yet' : 'No report needed'}>
+          {dirReports.length > 0 && <Card title="Director's report" sub={dirReports.length ? (dirReports.some((r) => !r.reviewed_at) ? 'Waiting for your review' : 'Reviewed') : dirMissing.length ? 'Not sent yet' : 'No report needed'}>
             {dirReports.length ? (
               <div className="divide-y divide-slate-100">
                 {dirReports.map((r) => (
@@ -369,7 +370,7 @@ function TeamView({ section, adminMode, canReview, ownCode, onShowMissing, onSho
             ) : (
               <Empty icon={Info}>{loading ? 'Loading…' : 'No report was needed from the Director that day (weekly off, holiday or leave).'}</Empty>
             )}
-          </Card>
+          </Card>}
 
           <Card title={<span className="flex items-center gap-2">Staff reports <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-100 text-slate-500">View only</span></span>}
             sub={`${staffCount} sent · the Director reviews these`}
@@ -427,7 +428,7 @@ function TeamView({ section, adminMode, canReview, ownCode, onShowMissing, onSho
         </Card>
       )}
 
-      {section === 'missing' && adminMode && (
+      {section === 'missing' && adminMode && (dirMissing.length > 0 || dirReports.length > 0) && (
         // Owner, 10 Dec 2026: "missing reports page Admin view also make standard". The Admin follows up only
         // the Director; staff are followed up by the Director (shown below, view only).
         <Card title="Director" sub={`Report for ${fmtDate(day)}`}>
@@ -734,7 +735,7 @@ function MyView({ section, isTrainer, user, onShowHistory }) {
 
               <div className="px-6 py-4 border-t border-slate-100 bg-slate-50/60 rounded-b-2xl flex items-center justify-between gap-3 flex-wrap">
                 <span className="text-[11px] text-slate-400 flex items-center gap-1">
-                  {!report && <><Clock className="w-3.5 h-3.5" /> {draftSavedAt ? `Draft saved at ${draftSavedAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : 'Your draft is saved as you type.'}</>}
+                  {!report && <><Clock className="w-3.5 h-3.5" /> {draftSavedAt ? `Draft saved at ${clockTime(draftSavedAt)}` : 'Your draft is saved as you type.'}</>}
                 </span>
                 <div className="flex items-center gap-2 ml-auto">
                   {report && <button type="button" onClick={() => { setEditing(false); load(); }} className="px-4 py-2.5 rounded-xl text-xs font-bold border border-slate-200 bg-white text-slate-600 hover:bg-slate-100">Cancel</button>}
@@ -764,7 +765,7 @@ function MyView({ section, isTrainer, user, onShowHistory }) {
                 <div className="px-4 py-3 border-b border-slate-100 text-xs font-bold text-slate-900">Today, {fmtShort(today)}</div>
                 <dl className="px-4 py-2 divide-y divide-slate-100 text-xs">
                   {[
-                    [Clock, 'Checked in', ctx.attendance.check_in ? `${ctx.attendance.check_in}${ctx.attendance.check_out ? ` – ${ctx.attendance.check_out}` : ''}` : 'Not yet', !ctx.attendance.check_in],
+                    [Clock, 'Checked in', ctx.attendance.check_in ? `${ampm(ctx.attendance.check_in)}${ctx.attendance.check_out ? ` – ${ampm(ctx.attendance.check_out)}` : ''}` : 'Not yet', !ctx.attendance.check_in],
                     [CheckCircle2, 'Tasks finished today', ctx.tasks_completed_today.length],
                     [ListChecks, 'Open tasks', ctx.tasks_open.length],
                     ...(isTrainer ? [[BookOpen, 'Classes today', ctx.classes_today.length]] : []),

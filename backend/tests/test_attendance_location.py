@@ -46,6 +46,17 @@ class TrustedAttendanceTest(TestCase):
         self.assertEqual(rec.status, 'PRESENT')
         self.assertLess(rec.check_in_distance_m, 100)
 
+    def test_director_admin_free_of_check_in_rules(self):
+        """Owner, 16 Dec 2026: office location, WFH request and late rules are for staff only."""
+        self.set_office()
+        r = self.check_in('director', FAR)                 # outside the office: still accepted
+        self.assertEqual(r.status_code, 200, r.content)
+        rec = AttendanceRecord.objects.get(employee__user__role='director')
+        self.assertFalse(rec.is_late)
+        self.assertFalse(rec.check_in_verified)
+        self.assertEqual(self.check_in('admin', wfh=True).status_code, 200)   # WFH without a request
+        self.assertEqual(self.check_in('intern', wfh=True).json()['code'], 'wfh_not_requested')   # staff still need one
+
     def test_office_check_in_outside_is_refused(self):
         self.set_office()
         r = self.check_in('trainer', FAR)

@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { ampm } from '../utils/dates';
 import { useAuth } from '../context/AuthContext';
 import { api } from '../services/api';
 import { ui } from './DialogProvider';
@@ -57,7 +58,7 @@ export default function Navbar({ onOpenCheckInModal, onOpenMenu }) {
     return () => clearInterval(timer);
   }, []);
 
-  const formattedTime = currentTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  const formattedTime = currentTime.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', second: '2-digit', hour12: true });
   const formattedDate = currentTime.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
 
 
@@ -89,8 +90,8 @@ export default function Navbar({ onOpenCheckInModal, onOpenMenu }) {
           >
             <span className={`w-2 h-2 rounded-full ${checkedOut ? 'bg-slate-400' : checkedIn ? 'bg-emerald-500' : 'bg-amber-500 animate-pulse'}`} />
             <span className="hidden sm:inline">
-              {checkedOut ? `Checked out ${punch.check_out_time.slice(0, 5)}`
-                : checkedIn ? `Checked in ${punch.check_in_time.slice(0, 5)}${punch.status === 'WFH' ? ' (WFH)' : ''}`
+              {checkedOut ? `Checked out ${ampm(punch.check_out_time)}`
+                : checkedIn ? `Checked in ${ampm(punch.check_in_time)}${punch.status === 'WFH' ? ' (WFH)' : ''}`
                   : 'Not checked in'}
             </span>
             <span className="sm:hidden">{checkedIn ? (checkedOut ? 'Out' : 'In') : 'Punch'}</span>

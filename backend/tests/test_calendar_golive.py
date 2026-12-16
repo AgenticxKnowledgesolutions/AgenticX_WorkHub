@@ -39,8 +39,9 @@ class CalendarGoLiveTest(TestCase):
             User.objects.create_user(username='admin', email='admin@agenticx.co.in', password=PASSWORD, role='admin')
             h = self.auth('admin')
             self.assertEqual(self.client.get('/api/v1/attendance-mgmt/lop-start/', **h).json()['date'], None)
-            self.assertEqual(self.client.post('/api/v1/attendance-mgmt/lop-start/', {'date': str(timezone.localdate())},
-                                              content_type='application/json', **self.auth('director')).status_code, 403)
+            # Owner, 16 Dec 2026: the Director may set it too (past date -> 400 means past the permission check).
+            self.assertEqual(self.client.post('/api/v1/attendance-mgmt/lop-start/', {'date': '2020-01-01'},
+                                              content_type='application/json', **self.auth('director')).status_code, 400)
             self.assertEqual(self.client.post('/api/v1/attendance-mgmt/lop-start/', {'date': '2020-01-01'},
                                               content_type='application/json', **h).status_code, 400)   # past
             self.assertEqual(self.client.post('/api/v1/attendance-mgmt/lop-start/', {'date': str(timezone.localdate())},
@@ -49,6 +50,39 @@ class CalendarGoLiveTest(TestCase):
             AppSetting.objects.create(key='lop_start_date', value=str(MON))   # (set directly: MON is a future test date)
             no_checkin.mark_no_checkin(now=timezone.make_aware(datetime(2027, 3, 9, 1)), force=True)
             self.assertTrue(LeaveRequest.objects.filter(auto_marked=True, start_date=MON, employee=self.emps['intern']).exists())
+
+    def test_mark_and_remove_no_checkin_by_hand(self):
+        """Owner, 16 Dec 2026: Director/Admin mark a no-check-in day as LOP and can remove it again."""
+        day = timezone.localdate() - timedelta(days=1)
+        while day.weekday() == 6:
+            day -= timedelta(days=1)
+        url = '/api/v1/attendance-mgmt/records/mark-no-checkin/'
+        e = self.emps['intern']
+        body = lambda emp, d=day: {'employee': emp.id, 'date': str(d), 'reason': 'Absent, no information'}
+        post = lambda role, b: self.client.post(url, b, content_type='application/json', **self.auth(role))
+        self.assertEqual(post('trainer', body(e)).status_code, 403)                       # staff can't
+        self.assertEqual(post('director', body(self.emps['director'])).status_code, 403)  # not own
+        User.objects.create_user(username='admin', email='admin@agenticx.co.in', password=PASSWORD, role='admin')
+        self.assertEqual(post('admin', body(self.emps['director'])).status_code, 400)     # Director: staff rules don't apply
+        self.assertEqual(post('director', body(e, timezone.localdate() + timedelta(days=2))).status_code, 400)  # future
+        r = post('director', body(e))
+        self.assertEqual(r.status_code, 201, r.content)
+        lv = LeaveRequest.objects.get(pk=r.json()['id'])
+        self.assertTrue(lv.auto_marked)
+        self.assertEqual(lv.lop_dates, [day.isoformat()])
+        self.assertEqual(AttendanceRecord.objects.get(employee=e, date=day).status, 'ABSENT')
+        self.assertEqual(post('director', body(e)).status_code, 400)                      # already marked
+        # Checked in that day -> refused
+        AttendanceRecord.objects.create(employee=self.emps['trainer'], date=day, check_in_time='09:30', status='PRESENT')
+        self.assertEqual(post('director', body(self.emps['trainer'])).status_code, 400)
+        # Holiday -> refused
+        Holiday.objects.create(date=day - timedelta(days=7), name='Test')
+        if (day - timedelta(days=7)).weekday() != 6:
+            self.assertEqual(post('director', body(e, day - timedelta(days=7))).status_code, 400)
+        # Remove LOP (the same "revoke" the Attendance page uses)
+        r = self.client.post(f'/api/v1/leave-mgmt/requests/{lv.id}/revoke/', {'dates': [day.isoformat()], 'reason': 'Was at work'},
+                             content_type='application/json', **self.auth('director'))
+        self.assertEqual(r.status_code, 200, r.content)
 
     def test_calendar_days_and_lop_dates(self):
         e = self.emps['intern']

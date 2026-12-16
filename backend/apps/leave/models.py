@@ -94,7 +94,7 @@ class CompOffCredit(models.Model):
 
 class WFHRequest(models.Model):
     """Work-from-home request (owner, 1 Dec 2026): applied for in advance or on the day,
-    max 3 working days a week, approved by Director/Admin."""
+    no weekly limit since 16 Dec 2026, approved by Director/Admin."""
     STATUS_CHOICES = [
         ('PENDING', 'Pending Approval'),
         ('APPROVED', 'Approved'),

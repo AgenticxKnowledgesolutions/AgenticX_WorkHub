@@ -12,7 +12,7 @@ Compensatory off (COMP):
   - Must be used in the same month it was earned.
 
 Work from home (WFH):
-  - Applied for in advance or on the day; at most 3 working days in any week (Mon-Sun).
+  - Applied for in advance or on the day. No weekly limit (owner, 16 Dec 2026; was 3 days a week).
 """
 from collections import defaultdict
 from datetime import date, timedelta
@@ -21,7 +21,7 @@ CL_CODE = 'CL'
 COMP_CODE = 'COMP'
 CL_PER_MONTH = 1
 CL_MAX_HOLD = 3
-WFH_MAX_PER_WEEK = 3
+WFH_MAX_PER_WEEK = None   # owner, 16 Dec 2026: no weekly limit (was 3)
 
 MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September',
           'October', 'November', 'December']
@@ -134,7 +134,10 @@ def week_of(d):
 
 
 def wfh_problem(employee, days, exclude_id=None):
-    """Message if adding these WFH days would go over 3 working days in any week."""
+    """Message if adding these WFH days would go over WFH_MAX_PER_WEEK working days in any week.
+    No limit (None) since 16 Dec 2026."""
+    if not WFH_MAX_PER_WEEK:
+        return None
     from .models import WFHRequest
     weeks = defaultdict(list)
     for d in days:

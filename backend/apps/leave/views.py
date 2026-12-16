@@ -11,6 +11,7 @@ from .models import LeaveType, LeaveBalance, LeaveRequest, CompOffCredit, WFHReq
 from .serializers import (LeaveTypeSerializer, LeaveBalanceSerializer, LeaveRequestSerializer,
                           CompOffCreditSerializer, WFHRequestSerializer)
 from . import rules
+from apps.accounts.timefmt import ampm
 from apps.training.models import ClassSchedule
 from apps.attendance.models import AttendanceRecord
 from apps.accounts.permissions import (
@@ -115,7 +116,7 @@ def revoke_leave_days(leave_req, dates, user, reason):
         balance.save()
 
     who = (user.get_full_name() or user.email) if user else 'System'
-    stamp = tz.localtime().strftime('%d %b %Y %H:%M')
+    stamp = f"{tz.localtime():%d %b %Y} {ampm(tz.localtime())}"
     for iso in picked:
         day = still[iso]
         rec = AttendanceRecord.objects.filter(employee=leave_req.employee, date=day).first()
@@ -461,6 +462,41 @@ class LeaveRequestViewSet(viewsets.ModelViewSet):
             },
         })
 
+    @action(detail=False, methods=['get'], url_path='balances')
+    def balances(self, request):
+        """Leave Balance tab (owner, 16 Dec 2026): leave still available for each person this month.
+        Director/Admin: every active employee (the Director never sees the Admin); others: only themselves."""
+        from apps.employees.models import Employee
+        today = timezone.localdate()
+        if is_director_or_admin(request.user):
+            people = hide_admin_attendance(request.user, Employee.objects.filter(employment_status='ACTIVE'), path='')
+        else:
+            me = get_employee(request.user)
+            people = Employee.objects.filter(pk=me.pk) if me else Employee.objects.none()
+        people = people.select_related('designation', 'department').order_by('full_name')
+        this = today.month - 1
+        rows = []
+        for e in people:
+            cl_appr, _ = rules.cl_plan(e, today.year, statuses=('APPROVED',))
+            cl_all, _ = rules.cl_plan(e, today.year)
+            comp_all, _ = rules.comp_plan(e, today.year)
+            by_month = rules.leave_by_month(e, today.year)
+            rows.append({
+                'employee': e.id,
+                'employee_name': e.full_name,
+                'employee_id_code': e.employee_id,
+                'designation': getattr(e.designation, 'title', '') or '',
+                'department': getattr(e.department, 'name', '') or '',
+                'cl_available': cl_all[this]['remaining'],
+                'cl_month_total': cl_all[this]['available'],
+                'cl_used_year': sum(m['used'] for m in cl_appr),
+                'comp_available': comp_all[this]['remaining'],
+                'lop_year': sum(m['lop'] for m in by_month),
+                'pending_days': sum(m['pending'] for m in by_month),
+                'wfh_this_week': rules.wfh_days_this_week(e, today),
+            })
+        return Response({'month': rules.MONTHS[this], 'year': today.year, 'results': rows})
+
     @action(detail=True, methods=['post'], url_path='revoke', permission_classes=[IsDirectorOrAdmin])
     def revoke(self, request, pk=None):
         """Director/Admin: the person came to work on approved leave day(s). Those days are
@@ -583,7 +619,7 @@ class CompOffViewSet(viewsets.ModelViewSet):
 
 
 class WFHRequestViewSet(viewsets.ModelViewSet):
-    """Work from home (owner, 1 Dec 2026): apply in advance or on the day, at most 3 days a week,
+    """Work from home (owner, 1 Dec 2026): apply in advance or on the day (no weekly limit since 16 Dec 2026),
     approved by Director/Admin (never their own). Everyone sees only their own; Director/Admin see all."""
     serializer_class = WFHRequestSerializer
     permission_classes = [permissions.IsAuthenticated]

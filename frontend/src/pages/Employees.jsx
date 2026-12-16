@@ -1,10 +1,11 @@
 import React, { useState, useEffect } from 'react';
+import TimeInput from '../components/TimeInput';
 import { api } from '../services/api';
 import { ui } from '../components/DialogProvider';
 import { useAuth } from '../context/AuthContext';
 import Modal from '../components/Modal';
 import { Building2, Search, Plus, Mail, RefreshCw, Pencil, Send, Eye, Link2, Copy, Upload, Download, Phone, CalendarDays, Clock, UserRound, HeartPulse, Droplet } from 'lucide-react';
-import { niceDate } from '../utils/dates';
+import { niceDate, ampm } from '../utils/dates';
 
 // Access (owner decision, 21 Nov 2026): Director adds/edits; Admin views all details;
 // others see a basic directory. Every add/edit emails the employee about their login.
@@ -37,7 +38,7 @@ function StatusPill({ status }) {
 }
 
 // '09:30:00' -> '9:30 AM'
-const fmtTime = (t) => { const [h, m] = t.split(':').map(Number); return `${((h + 11) % 12) + 1}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`; };
+const fmtTime = (t) => ampm(t);
 
 export default function Employees() {
   const { user, isDirector } = useAuth();
@@ -428,10 +429,10 @@ export default function Employees() {
                 </select>
               </div>
               <div className="sm:col-span-2 min-w-0"><label className={label}>Working hours *</label>
-                <div className="flex items-center gap-2 max-w-sm">
-                  <input required type="time" aria-label="In time" className={`${input} min-w-0`} value={form.work_start} onChange={(e) => setForm({ ...form, work_start: e.target.value })} />
+                <div className="flex flex-col sm:flex-row sm:items-center gap-2 max-w-lg">
+                  <TimeInput required ariaLabel="In time" className="min-w-0 flex-1" value={form.work_start} onChange={(v) => setForm({ ...form, work_start: v })} />
                   <span className="text-xs text-slate-400">to</span>
-                  <input required type="time" aria-label="Out time" className={`${input} min-w-0`} value={form.work_end} onChange={(e) => setForm({ ...form, work_end: e.target.value })} />
+                  <TimeInput required ariaLabel="Out time" className="min-w-0 flex-1" value={form.work_end} onChange={(v) => setForm({ ...form, work_end: v })} />
                 </div>
                 <p className="text-[10px] text-slate-400 mt-0.5">In and out time. Late and leaving early are checked against these.</p>
               </div>

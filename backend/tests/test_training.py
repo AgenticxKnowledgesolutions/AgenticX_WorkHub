@@ -338,7 +338,7 @@ class TrainingRulesTest(TestCase):
         self.assertTrue(all(c.auto_generated and c.trainer_id == self.emps['trainer'].id for c in classes))
         self.assertEqual(classes.first().topic, 'Session 1')
         b = Batch.objects.get(id=self.batch1.id)
-        self.assertEqual((b.schedule_days, b.class_days, b.class_timing), ('0,2,4', 'Mon, Wed, Fri', '10:00 - 12:00'))
+        self.assertEqual((b.schedule_days, b.class_days, b.class_timing), ('0,2,4', 'Mon, Wed, Fri', '10:00 AM - 12:00 PM'))
         # Running again with the same timetable does not duplicate
         self.assertEqual(self.gen(days=(0, 2, 4)).json()['created'], n)
         self.assertEqual(ClassSchedule.objects.filter(batch=self.batch1).count(), n)

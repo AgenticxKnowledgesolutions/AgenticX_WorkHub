@@ -9,6 +9,7 @@ from .serializers import AttendanceRecordSerializer, OfficeLocationSerializer, H
 from . import geo
 from apps.accounts.permissions import is_director_or_admin, get_employee, IsDirectorOrAdmin, hide_admin_attendance
 from rest_framework.pagination import PageNumberPagination
+from apps.accounts.timefmt import ampm
 
 
 class AttendancePagination(PageNumberPagination):
@@ -23,6 +24,13 @@ class AttendancePagination(PageNumberPagination):
 OFFICE_START = time(9, 30)
 OFFICE_END = time(17, 0)
 HALF_DAY_BELOW_HOURS = Decimal('4.00')
+
+
+def is_free_role(employee):
+    """Owner, 16 Dec 2026: attendance rules (office location, WFH request, late, left early, half day)
+    apply to staff only, not to the Director or Admin."""
+    user = getattr(employee, 'user', None)
+    return bool(user and user.role in ('director', 'admin'))
 
 
 def _mins(t):
@@ -49,6 +57,9 @@ def apply_check_out(record, out_t):
     if LeaveRequest.objects.filter(employee=record.employee, status='APPROVED', half_day='SECOND',
                                    start_date=record.date).exists():
         early = 0  # approved afternoon half-day leave: leaving early is expected
+    if is_free_role(record.employee):
+        record.left_early, record.early_minutes = False, 0   # owner, 16 Dec 2026: rules are for staff only
+        return False
     record.left_early = early > 0
     record.early_minutes = max(0, early)
     return record.total_hours < half_day_below(record.shift_start or OFFICE_START, end)
@@ -100,6 +111,8 @@ class AttendanceViewSet(viewsets.ReadOnlyModelViewSet):
             return Response({'detail': 'Your login is not linked to an employee profile. Contact Admin.'}, status=400)
 
         is_wfh = str(request.data.get('is_wfh', False)).lower() in ('true', '1', 'yes')
+        # Owner, 16 Dec 2026: check-in rules (office location, WFH request, late) are for staff only.
+        free = is_free_role(employee)
         today = timezone.localdate()
         now = timezone.localtime()
         current_time = now.time().replace(microsecond=0)
@@ -125,7 +138,7 @@ class AttendanceViewSet(viewsets.ReadOnlyModelViewSet):
                                                        start_date__lte=today, end_date__gte=today).first()
 
         # WFH (owner, 1 Dec 2026): only on a day with a work-from-home request (applied earlier or today).
-        if is_wfh:
+        if is_wfh and not free:
             from apps.leave.models import WFHRequest
             wfh_today = WFHRequest.objects.filter(employee=employee, start_date__lte=today, end_date__gte=today)
             if not wfh_today.filter(status__in=['PENDING', 'APPROVED']).exists():
@@ -139,7 +152,9 @@ class AttendanceViewSet(viewsets.ReadOnlyModelViewSet):
         office, distance, verified = None, None, False
         if loc:
             office, distance = geo.nearest_office(loc[0], loc[1])
-        if not is_wfh and OfficeLocation.objects.filter(is_active=True).exists():
+        if free:
+            verified = bool(not is_wfh and office and geo.is_inside(office, distance, loc[2]))
+        elif not is_wfh and OfficeLocation.objects.filter(is_active=True).exists():
             if not loc:
                 return Response({'detail': 'Your location is needed to check in at the office. Allow location access '
                                            'in your browser and try again, or choose Work From Home.',
@@ -185,6 +200,8 @@ class AttendanceViewSet(viewsets.ReadOnlyModelViewSet):
         if LeaveRequest.objects.filter(employee=employee, status='APPROVED', half_day='FIRST',
                                        start_date=today).exists():
             late_by = 0  # approved morning half-day leave: coming in later is expected
+        if free:
+            late_by = 0  # Director/Admin are never marked late (owner, 16 Dec 2026)
         record.is_late = late_by > 0
         record.late_minutes = max(0, late_by)
 
@@ -251,6 +268,30 @@ class AttendanceViewSet(viewsets.ReadOnlyModelViewSet):
             return Response({'detail': 'Month must look like 2026-12.'}, status=400)
         return Response(month_calendar(employee, y, m))
 
+    @action(detail=False, methods=['post'], url_path='mark-no-checkin', permission_classes=[IsDirectorOrAdmin])
+    def mark_no_checkin(self, request):
+        """Owner, 16 Dec 2026: Director/Admin mark a day with no check-in as Loss of Pay.
+        {employee, date, reason}. The Director can't mark themselves or the Admin."""
+        from apps.employees.models import Employee
+        from .no_checkin import mark_by_hand
+        reason = (request.data.get('reason') or '').strip()
+        if not reason:
+            return Response({'detail': 'Please give a reason.'}, status=400)
+        try:
+            day = datetime.strptime(str(request.data.get('date') or ''), '%Y-%m-%d').date()
+        except ValueError:
+            return Response({'detail': 'Choose a valid date.'}, status=400)
+        emp = hide_admin_attendance(request.user, Employee.objects.filter(pk=request.data.get('employee')), path='').first()
+        if emp is None:
+            return Response({'detail': 'Employee not found.'}, status=404)
+        if emp.user_id and emp.user_id == request.user.id and not request.user.is_superuser:
+            return Response({'detail': 'You cannot mark your own attendance.'}, status=403)
+        try:
+            req = mark_by_hand(emp, day, request.user, reason)
+        except ValueError as e:
+            return Response({'detail': str(e)}, status=400)
+        return Response({'id': req.id, 'date': day.isoformat(), 'half_day': req.half_day}, status=201)
+
     @action(detail=True, methods=['post'], url_path='correction', permission_classes=[IsDirectorOrAdmin])
     def correction(self, request, pk=None):
         record = self.get_object()
@@ -294,10 +335,10 @@ class AttendanceViewSet(viewsets.ReadOnlyModelViewSet):
             is_half = apply_check_out(record, out_t)
             if not new_status and record.status in ('PRESENT', 'HALF_DAY'):
                 record.status = 'HALF_DAY' if is_half else 'PRESENT'
-            out_txt = f' Check-out set to {out_t:%H:%M}.'
+            out_txt = f' Check-out set to {ampm(out_t)}.'
         if new_status:
             record.status = new_status
-        stamp = timezone.localtime().strftime('%d %b %Y %H:%M')
+        stamp = f"{timezone.localtime():%d %b %Y} {ampm(timezone.localtime())}"
         who = request.user.get_full_name() or request.user.email
         entry = f'[{stamp}] {who}: {old_status} -> {record.status}.{out_txt} Reason: {notes}'
         record.correction_notes = f'{record.correction_notes}\n{entry}'.strip()
@@ -431,9 +472,9 @@ class LopStartView(viewsets.ViewSet):
 
     def create(self, request):
         from .no_checkin import SETTING_KEY
-        if not (request.user.is_superuser or request.user.role == 'admin'):
-            # Owner, 9 Dec 2026: an Admin setting; the Director doesn't see or change it.
-            return Response({'detail': 'Only the Admin can change this.'}, status=403)
+        if not is_director_or_admin(request.user):
+            # Owner, 16 Dec 2026: the Director and the Admin both manage the no-check-in rule (was Admin only).
+            return Response({'detail': 'Only the Director or Admin can change this.'}, status=403)
         raw = (request.data.get('date') or '').strip()
         if raw:
             try:

@@ -24,6 +24,7 @@ from decimal import Decimal
 from django.core.cache import cache
 from django.db import transaction
 from django.utils import timezone
+from apps.accounts.timefmt import ampm
 
 # Owner, 8 Dec 2026: the rule starts on the go-live date, which the Director/Admin sets on the Attendance
 # page (AppSetting 'lop_start_date'). Not set = the rule is paused. START_DATE is only a fallback (tests).
@@ -126,6 +127,70 @@ def mark_no_checkin(now=None, force=False):
     return created
 
 
+def mark_by_hand(employee, day, user, reason):
+    """Owner, 16 Dec 2026: the Director/Admin mark a no-check-in day as Loss of Pay themselves (for example a day
+    the automatic rule did not cover). Same record as the automatic one (auto_marked=True), so it shows on the
+    Attendance page and calendar, payroll cuts it, and "Remove LOP" undoes it. Raises ValueError with a message."""
+    from apps.leave.models import LeaveRequest, LeaveType
+    from apps.notifications.services import notify
+    from .holidays import is_working_day
+    from .models import AttendanceRecord
+
+    today = timezone.localdate()
+    if employee.user_id and employee.user.role in EXEMPT_ROLES:
+        # Owner, 16 Dec 2026 (option A): check-in rules are for staff only.
+        raise ValueError('The Director and Admin are not marked for no check-in.')
+    if day > today:
+        raise ValueError('Choose today or an earlier day.')
+    if not is_working_day(day):
+        raise ValueError('That day is a Sunday or a holiday, so it cannot be Loss of Pay.')
+    if employee.date_of_joining and day < employee.date_of_joining:
+        raise ValueError('That day is before they joined.')
+    if employee.last_working_day and day > employee.last_working_day:
+        raise ValueError('That day is after their last working day.')
+    if AttendanceRecord.objects.filter(employee=employee, date=day, check_in_time__isnull=False).exists():
+        raise ValueError('They checked in that day. Use Correct instead.')
+    rec = AttendanceRecord.objects.filter(employee=employee, date=day).first()
+    if rec and rec.status in ('PRESENT', 'WFH', 'HALF_DAY'):
+        raise ValueError('That day is already corrected as worked. Use Correct to change it.')
+    halves = set()
+    for lv in LeaveRequest.objects.filter(employee=employee, status__in=['PENDING', 'APPROVED'],
+                                          start_date__lte=day, end_date__gte=day):
+        if day.isoformat() in (lv.revoked_dates or []):
+            continue
+        if lv.auto_marked:
+            raise ValueError('That day is already marked as no check-in (Loss of Pay).')
+        if not lv.half_day:
+            raise ValueError('They have a leave request for that day. Handle it on the Leave page.')
+        halves.add(lv.half_day)
+    if halves >= {'FIRST', 'SECOND'}:
+        raise ValueError('They have leave for the whole day.')
+    cl = LeaveType.objects.filter(code='CL').first()
+    if cl is None:
+        raise ValueError('Casual Leave type is missing.')
+    half = ('SECOND' if 'FIRST' in halves else 'FIRST') if halves else ''
+    who = user.get_full_name() or user.email
+    with transaction.atomic():
+        req = LeaveRequest.objects.create(
+            employee=employee, leave_type=cl, start_date=day, end_date=day, half_day=half,
+            total_days=Decimal('0.5') if half else Decimal('1'), reason=f'No check-in (marked by {who}): {reason}',
+            status='APPROVED', reviewed_by=user, review_remarks=f'Marked by {who}', lop_dates=[day.isoformat()],
+            auto_marked=True)
+        rec, _ = AttendanceRecord.objects.get_or_create(employee=employee, date=day)
+        rec.status = 'LEAVE' if half else 'ABSENT'
+        rec.total_hours = Decimal('0.00')
+        rec.corrected_by = user
+        rec.correction_notes = (f'{rec.correction_notes}\n[{timezone.localtime():%d %b %Y} {ampm(timezone.localtime())}] {who}: '
+                                f'No check-in, {"half day " if half else ""}Loss of Pay. Reason: {reason}').strip()
+        rec.save()
+    if employee.user_id:
+        notify([employee.user], 'Loss of Pay: no check-in',
+               f'{day:%a %d %b %Y} is marked as {"half a day of " if half else ""}Loss of Pay because there was no check-in. '
+               f'Reason: {reason}. If this is wrong, ask the Director/Admin to remove it.',
+               'ATTENDANCE', '/attendance?tab=calendar', 'DANGER')
+    return req
+
+
 def flag_missed_checkouts(now=None):
     """Days before today with a check-in but no check-out: flag them once and tell the person."""
     from apps.notifications.services import notify
@@ -142,7 +207,7 @@ def flag_missed_checkouts(now=None):
         n += 1
         if rec.employee.user_id:
             notify([rec.employee.user], 'You did not check out',
-                   f'On {rec.date:%a %d %b} you checked in at {rec.check_in_time:%H:%M} but did not check out, so your hours '
+                   f'On {rec.date:%a %d %b} you checked in at {ampm(rec.check_in_time)} but did not check out, so your hours '
                    'are unknown. Ask the Director/Admin to correct it, and remember to check out before you leave.',
                    'ATTENDANCE', '/attendance', 'WARNING', include_actor=True)
     return n

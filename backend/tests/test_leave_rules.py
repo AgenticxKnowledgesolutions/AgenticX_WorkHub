@@ -1,5 +1,5 @@
 """Leave rules (owner, 1 Dec 2026): monthly Casual Leave with carry-forward up to 3, compensatory
-off granted by Director/Admin and used in the same month, work from home max 3 days a week."""
+off granted by Director/Admin and used in the same month, work from home (no weekly limit since 16 Dec 2026)."""
 from datetime import date, timedelta
 
 from django.test import TestCase, Client
@@ -82,7 +82,7 @@ class LeaveRulesTest(TestCase):
         today = timezone.localdate()
         self.assertEqual(s['cl']['this_month']['month'], today.month)
         self.assertLessEqual(s['cl']['this_month']['available'], 3)
-        self.assertEqual(s['wfh']['limit'], 3)
+        self.assertIsNone(s['wfh']['limit'])   # no weekly limit since 16 Dec 2026
 
     # ---------- Loss of Pay ----------
     def test_extra_days_as_loss_of_pay(self):
@@ -230,17 +230,29 @@ class LeaveRulesTest(TestCase):
         return self.client.post('/api/v1/leave-mgmt/wfh/', {'start_date': str(start), 'end_date': str(end or start), 'reason': 'Plumber visit'},
                                 content_type='application/json', **self.auth(role))
 
-    def test_wfh_max_three_a_week_and_approval(self):
+    def test_wfh_no_weekly_limit_and_approval(self):
         monday = date(Y, 3, 1)
         while monday.weekday() != 0:
             monday += timedelta(days=1)
         r = self.wfh(monday, monday + timedelta(days=2))   # Mon-Wed = 3
         self.assertEqual(r.status_code, 201, r.content)
-        self.assertEqual(self.wfh(monday + timedelta(days=3)).status_code, 400)   # 4th day that week
-        self.assertEqual(self.wfh(monday + timedelta(days=7)).status_code, 201)   # next week is fine
+        self.assertEqual(self.wfh(monday + timedelta(days=3), monday + timedelta(days=4)).status_code, 201)   # 4th + 5th day: no limit now
+        self.assertEqual(self.wfh(monday + timedelta(days=7)).status_code, 201)
+        self.assertEqual(self.wfh(monday + timedelta(days=1)).status_code, 400)   # same day twice is still refused
         wid = r.json()['id']
         self.assertIn(self.client.post(f'/api/v1/leave-mgmt/wfh/{wid}/approve/', {}, content_type='application/json', **self.auth('trainer')).status_code, (403, 404))
         self.assertEqual(self.client.post(f'/api/v1/leave-mgmt/wfh/{wid}/approve/', {}, content_type='application/json', **self.auth('admin')).json()['status'], 'APPROVED')
+
+    def test_leave_balance_tab(self):
+        """Owner, 16 Dec 2026: Leave Balance tab. Director/Admin see everyone (Director not the Admin); staff only themselves."""
+        url = '/api/v1/leave-mgmt/requests/balances/'
+        names = lambda role: {r['employee_name'] for r in self.client.get(url, **self.auth(role)).json()['results']}
+        self.assertEqual(names('admin'), {'Director', 'Admin', 'Trainer', 'Intern'})
+        self.assertEqual(names('director'), {'Director', 'Trainer', 'Intern'})
+        self.assertEqual(names('trainer'), {'Trainer'})
+        row = self.client.get(url, **self.auth('intern')).json()['results'][0]
+        for key in ('cl_available', 'comp_available', 'lop_year', 'pending_days', 'cl_used_year'):
+            self.assertIn(key, row)
 
     def test_wfh_check_in_needs_a_request_for_today(self):
         today = timezone.localdate()

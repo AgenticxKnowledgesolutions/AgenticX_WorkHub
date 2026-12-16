@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import { niceDate, niceRange, niceDays } from '../utils/dates';
+import { niceDate, niceRange, niceDays, ampm } from '../utils/dates';
 import { api } from '../services/api';
 import StatCard from '../components/StatCard';
 import Badge from '../components/Badge';
@@ -85,7 +85,7 @@ export default function Dashboard() {
   const cl = myLeave?.cl || null; // monthly Casual Leave (owner rules, 1 Dec 2026)
   const attText = !myAttendance ? 'Not checked in'
     : myAttendance.status === 'LEAVE' ? 'On leave'
-      : myAttendance.check_in_time ? `In at ${myAttendance.check_in_time.slice(0, 5)}` : 'Not checked in';
+      : myAttendance.check_in_time ? `In at ${ampm(myAttendance.check_in_time)}` : 'Not checked in';
   const reportText = myReport?.report ? 'Submitted' : myReport?.required ? 'Not submitted' : 'Not needed today';
 
   // ---------- header ----------
@@ -144,7 +144,7 @@ export default function Dashboard() {
         <StatCard key="cls" title="My Classes Today" icon={GraduationCap} color="cyan"
           value={classesToday.length}
           subtitle={`${classesDone} completed`}
-          badge={nextClass ? <span className="text-blue-600 font-medium">Next: {nextClass.start_time?.slice(0, 5)} • {nextClass.batch_name}</span> : null} />,
+          badge={nextClass ? <span className="text-blue-600 font-medium">Next: {ampm(nextClass.start_time)} • {nextClass.batch_name}</span> : null} />,
         <StatCard key="bat" title="My Batches" icon={BookOpen} color="blue"
           value={runningBatches.length}
           subtitle={`${myStudents} students in ongoing batches`} />,
@@ -295,7 +295,7 @@ export default function Dashboard() {
                 {classesToday.slice(0, 6).map((cls) => (
                   <div key={cls.id} className="p-3 rounded-xl border border-slate-200 bg-slate-50/60 flex items-center justify-between gap-4">
                     <div className="flex items-center gap-3 min-w-0">
-                      <div className="w-12 h-10 rounded-lg bg-blue-100 text-blue-700 flex items-center justify-center font-mono text-[11px] font-bold flex-shrink-0">{cls.start_time?.slice(0, 5)}</div>
+                      <div className="w-12 h-10 rounded-lg bg-blue-100 text-blue-700 flex items-center justify-center font-mono text-[11px] font-bold flex-shrink-0">{ampm(cls.start_time)}</div>
                       <div className="min-w-0">
                         <div className="text-xs font-bold text-slate-800 truncate">{cls.batch_name} <span className="font-normal text-slate-500">• {cls.course_title}</span></div>
                         <p className="text-xs text-slate-600 truncate">{cls.topic}</p>
@@ -440,7 +440,7 @@ function LeadDashboard({ user, role, ov, tasks, classes, classProblems, loading 
             <ul className="divide-y divide-slate-100">
               {classes.slice(0, 6).map((c) => (
                 <li key={c.id} className="px-5 py-2.5 flex items-center gap-3 text-xs">
-                  <span className="font-mono font-bold text-slate-700 w-11 shrink-0">{c.start_time?.slice(0, 5)}</span>
+                  <span className="font-mono font-bold text-slate-700 w-11 shrink-0">{ampm(c.start_time)}</span>
                   <span className="min-w-0 flex-1"><span className="font-semibold text-slate-900 block truncate">{c.batch_name}</span>
                     <span className="text-slate-500 block truncate">{c.substitute_trainer_name ? `${c.substitute_trainer_name} (sub)` : c.trainer_name}{(c.classroom || c.batch_venue) ? ` • ${c.classroom || c.batch_venue}` : ''}</span></span>
                   {c.status === 'COMPLETED' ? <span className="text-emerald-600 font-semibold shrink-0">✓ Done</span>

@@ -9,6 +9,7 @@ from apps.training.models import Batch, ClassSchedule
 from apps.attendance.models import AttendanceRecord
 from apps.daily_reports.models import DailyReport
 from apps.leave.models import LeaveRequest
+from apps.accounts.timefmt import ampm
 
 class DashboardOverviewView(views.APIView):
     permission_classes = [permissions.IsAuthenticated]
@@ -145,11 +146,11 @@ class ExportAttendanceCSVView(views.APIView):
                 r.employee.employee_id,
                 r.employee.full_name,
                 r.employee.department.name if r.employee.department else '',
-                r.check_in_time or '',
-                r.check_out_time or '',
+                ampm(r.check_in_time),
+                ampm(r.check_out_time),
                 r.total_hours,
                 r.status,
-                f'{r.shift_start:%H:%M}-{r.shift_end:%H:%M}' if r.shift_start and r.shift_end else '',
+                f'{ampm(r.shift_start)}-{ampm(r.shift_end)}' if r.shift_start and r.shift_end else '',
                 'Yes' if r.is_late else 'No',
                 r.late_minutes,
                 'Yes' if r.left_early else 'No',

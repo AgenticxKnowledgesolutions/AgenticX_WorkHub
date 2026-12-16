@@ -60,7 +60,6 @@ class DailyReportRulesTest(TestCase):
         self.assertEqual(len(self.rows('receptionist')), 0)
         self.assertEqual(len(self.rows('manager')), 0)
 
-    @mock.patch('apps.daily_reports.views.DIRECTOR_REPORTS_FROM', date(2026, 1, 1))
     def test_missing_list_director_admin_only_and_rules(self):
         for role in ['manager', 'trainer', 'receptionist', 'intern']:
             self.assertEqual(self.client.get('/api/v1/daily-work/reports/missing/', **self.auth(role)).status_code, 403, role)
@@ -72,16 +71,12 @@ class DailyReportRulesTest(TestCase):
                                     reason='x', status='APPROVED')
         r = self.client.get(f'/api/v1/daily-work/reports/missing/?date={monday}', **self.auth('admin')).json()
         names = {e['full_name'] for e in r['missing_employees']}
-        # 10 Dec 2026: the Director submits too (followed by the Admin); not Admin, not trainer (submitted), not intern (leave)
-        self.assertEqual(names, {'Director', 'Manager', 'Receptionist'})
-        self.assertEqual(r['total_required'], 4)
+        # Owner, 16 Dec 2026: staff only (not Director/Admin); not trainer (submitted), not intern (leave)
+        self.assertEqual(names, {'Manager', 'Receptionist'})
+        self.assertEqual(r['total_required'], 3)
         r = self.client.get(f'/api/v1/daily-work/reports/missing/?date={monday}', **self.auth('director')).json()
         self.assertEqual({e['full_name'] for e in r['missing_employees']}, {'Manager', 'Receptionist'})  # not themselves
         sunday = date(2026, 11, 22)
-        # before the Director's start date (10 Dec 2026) the Director is not counted as missing
-        with mock.patch('apps.daily_reports.views.DIRECTOR_REPORTS_FROM', date(2026, 12, 10)):
-            r = self.client.get(f'/api/v1/daily-work/reports/missing/?date={monday}', **self.auth('admin')).json()
-            self.assertNotIn('Director', {e['full_name'] for e in r['missing_employees']})
         r = self.client.get(f'/api/v1/daily-work/reports/missing/?date={sunday}', **self.auth('director')).json()
         self.assertEqual(r['missing_count'], 0)
         self.assertTrue(r['is_sunday'])

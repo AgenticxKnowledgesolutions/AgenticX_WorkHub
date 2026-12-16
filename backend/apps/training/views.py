@@ -17,6 +17,7 @@ from apps.accounts.permissions import get_employee
 from apps.leave.models import LeaveRequest
 from .models import Course, Batch, ClassSchedule, Student
 from .serializers import CourseSerializer, BatchSerializer, ClassScheduleSerializer, StudentSerializer
+from apps.accounts.timefmt import ampm
 
 # LMS & Training access rules (owner decision, 17 Nov 2026):
 # - Director: manages everything (courses, batches, trainer assignment, classes, substitutes, students).
@@ -62,12 +63,12 @@ def find_conflicts(trainer, batch, day, start, end, exclude_id=None):
     t_clash = overlap.filter(Q(trainer=trainer, substitute_trainer__isnull=True) | Q(substitute_trainer=trainer)).first()
     if t_clash:
         problems.append(f'{trainer.full_name} already has "{t_clash.topic}" ({t_clash.batch.batch_id}) '
-                        f'{t_clash.start_time:%H:%M}-{t_clash.end_time:%H:%M} that day.')
+                        f'{ampm(t_clash.start_time)}-{ampm(t_clash.end_time)} that day.')
     if batch is not None:
         b_clash = overlap.filter(batch=batch).first()
         if b_clash:
             problems.append(f'Batch {batch.batch_id} already has "{b_clash.topic}" '
-                            f'{b_clash.start_time:%H:%M}-{b_clash.end_time:%H:%M} that day.')
+                            f'{ampm(b_clash.start_time)}-{ampm(b_clash.end_time)} that day.')
     on_leave = LeaveRequest.objects.filter(
         employee=trainer, status='APPROVED', start_date__lte=day, end_date__gte=day,
     ).exists()
@@ -249,7 +250,7 @@ class BatchViewSet(viewsets.ModelViewSet):
             batch.schedule_days = ','.join(str(d) for d in days)
             batch.schedule_start, batch.schedule_end, batch.schedule_trainer = start, end, trainer
             batch.class_days = ', '.join(names[d] for d in days)
-            batch.class_timing = f'{start:%H:%M} - {end:%H:%M}'
+            batch.class_timing = f'{ampm(start)} - {ampm(end)}'
             batch.save(update_fields=['schedule_days', 'schedule_start', 'schedule_end', 'schedule_trainer',
                                       'class_days', 'class_timing', 'updated_at'])
 

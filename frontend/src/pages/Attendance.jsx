@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
+import TimeInput from '../components/TimeInput';
 import { useSearchParams } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import { niceDate, niceRange, niceDays } from '../utils/dates';
+import { niceDate, niceRange, niceDays, ampm } from '../utils/dates';
 import { api } from '../services/api';
 import { ui } from '../components/DialogProvider';
 import Badge from '../components/Badge';
@@ -179,8 +180,8 @@ export default function Attendance() {
           <PunchPanel />
         </div>
         <div className="space-y-5">
-          {/* Owner, 9 Dec 2026: Admin settings, not shown to the Director */}
-          {user?.role === 'admin' && <LopStartCard />}
+          {/* Owner, 16 Dec 2026: Director and Admin both manage the no-check-in rule; office location stays Admin only */}
+          {canSeeRegister && <LopStartCard />}
           {user?.role === 'admin' && <OfficeLocationCard canEdit />}
           <HolidaysCard canEdit={canSeeRegister} />
         </div>
@@ -276,8 +277,8 @@ export default function Attendance() {
                     <span className="text-[10px] text-slate-400 block font-normal">{rec.employee_id_code}</span>
                   </td>}
                   {canSeeRegister && <td className="px-5 py-3.5 text-slate-500">{rec.department_name}</td>}
-                  <td className="px-5 py-3.5 font-mono text-slate-700">{rec.check_in_time?.slice(0, 5) || '—'}</td>
-                  <td className="px-5 py-3.5 font-mono text-slate-700">{rec.check_out_time?.slice(0, 5) || (rec.missed_check_out
+                  <td className="px-5 py-3.5 font-mono text-slate-700">{ampm(rec.check_in_time) || '—'}</td>
+                  <td className="px-5 py-3.5 font-mono text-slate-700">{ampm(rec.check_out_time) || (rec.missed_check_out
                     ? <span className="font-sans text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200" title="Checked in but never checked out. Use Correct to enter the time.">Missed check-out</span> : '—')}</td>
                   <td className="px-5 py-3.5"><LocationCell rec={rec} /></td>
                   <td className="px-5 py-3.5 font-semibold text-slate-800">{rec.total_hours} hrs</td>
@@ -297,7 +298,7 @@ export default function Attendance() {
                           ? <span className="text-[11px] font-bold text-rose-600 bg-rose-50 px-2 py-0.5 rounded border border-rose-200">Late (+{rec.late_minutes}m)</span>
                           : <span className="text-[11px] text-emerald-600 font-medium">On time</span>}
                         {rec.left_early && <span className="text-[11px] font-bold text-amber-700 bg-amber-50 px-2 py-0.5 rounded border border-amber-200">Left early (−{rec.early_minutes}m)</span>}
-                        {rec.shift_start && rec.shift_end && <span className="text-[10px] text-slate-400">Hours {rec.shift_start.slice(0, 5)}–{rec.shift_end.slice(0, 5)}</span>}
+                        {rec.shift_start && rec.shift_end && <span className="text-[10px] text-slate-400">Hours {ampm(rec.shift_start)}–{ampm(rec.shift_end)}</span>}
                       </div>
                     )}
                   </td>
@@ -358,9 +359,8 @@ export default function Attendance() {
           {selectedRecord?.check_in_time && (
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1">Check-out time {selectedRecord?.missed_check_out && !selectedRecord?.check_out_time ? '(they forgot to check out)' : '(optional)'}</label>
-              <input type="time" value={correctedOut} onChange={(e) => setCorrectedOut(e.target.value)}
-                className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-500" />
-              <p className="text-[10px] text-slate-500 mt-1">Checked in at {selectedRecord.check_in_time.slice(0, 5)}. Hours and Half day are worked out from this time.</p>
+              <TimeInput allowEmpty ariaLabel="Check-out time" value={correctedOut} onChange={setCorrectedOut} />
+              <p className="text-[10px] text-slate-500 mt-1">Checked in at {ampm(selectedRecord.check_in_time)}. Hours and Half day are worked out from this time.</p>
             </div>
           )}
 
@@ -734,6 +734,7 @@ export function AttendanceCalendar({ canPick }) {
   const [data, setData] = useState(null);
   const [picked, setPicked] = useState(null);
   const [loading, setLoading] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
     if (!canPick) return;
@@ -756,10 +757,10 @@ export function AttendanceCalendar({ canPick }) {
     if (canPick && !who) return;
     setLoading(true);
     api.getAttendanceCalendar(month, canPick ? who : '')
-      .then((r) => { setData(r); setPicked(r.days.find((d) => d.date === todayISO) || null); })
+      .then((r) => { setData(r); setPicked((cur) => r.days.find((d) => d.date === (cur?.date || todayISO)) || null); })
       .catch((err) => { ui.toast.error(err.message); setData(null); })
       .finally(() => setLoading(false));
-  }, [month, who, canPick]);
+  }, [month, who, canPick, reloadKey]);
 
   const shift = (n) => {
     const [y, m] = month.split('-').map(Number);
@@ -800,7 +801,7 @@ export function AttendanceCalendar({ canPick }) {
         <div>
           <h2 className="text-lg font-bold text-slate-900">{monthLabel}</h2>
           <p className="text-xs text-slate-500">
-            {data ? `${data.employee.name} • ${data.employee.code} • hours ${data.employee.work_start}–${data.employee.work_end}` : 'Each day of the month at a glance'}
+            {data ? `${data.employee.name} • ${data.employee.code} • hours ${ampm(data.employee.work_start)}–${ampm(data.employee.work_end)}` : 'Each day of the month at a glance'}
           </p>
         </div>
         {toolbar}
@@ -882,7 +883,9 @@ export function AttendanceCalendar({ canPick }) {
                 ) : <p className="text-xs text-emerald-700">None this month.</p>}
               </div>
             </div>
-            {picked ? <DayDetails d={picked} /> : (
+            {picked ? <DayDetails d={picked} canManage={canPick} employee={data.employee}
+              isSelf={data.employee.code === user?.employee_id}
+              leadRole={['director', 'admin'].includes(people.find((p) => String(p.id) === String(who))?.user_role)} onChanged={() => setReloadKey((k) => k + 1)} /> : (
               <p className="text-xs text-slate-400 text-center p-4 bg-white rounded-2xl border border-dashed border-slate-200">Click a day to see its details.</p>
             )}
           </div>
@@ -892,8 +895,55 @@ export function AttendanceCalendar({ canPick }) {
   );
 }
 
-function DayDetails({ d }) {
+function DayDetails({ d, canManage, employee, isSelf, leadRole, onChanged }) {
   const r = d.record;
+  const todayISO = new Date().toLocaleDateString('en-CA');
+  const worked = r && (r.check_in || ['PRESENT', 'WFH', 'HALF_DAY'].includes(r.status));
+  const fullLeave = d.leaves.some((l) => !l.half_day);
+  const autoLop = d.leaves.find((l) => l.kind === 'no_checkin' && l.status === 'APPROVED');
+  // Owner, 16 Dec 2026: Director/Admin mark and correct "no check-in" days, and mark holidays, from the calendar.
+  // Director/Admin are never marked for no check-in (owner, 16 Dec 2026: rules are for staff only).
+  const canMarkLop = canManage && !isSelf && !leadRole && d.date <= todayISO && !worked && !fullLeave && !autoLop
+    && !d.holiday && d.weekday !== 6 && !['not_joined', 'left'].includes(d.kind);
+  const markLop = async () => {
+    const reason = await ui.prompt({
+      title: `Mark no check-in: ${employee.name}`, message: `${niceDate(d.date)} becomes Loss of Pay (unpaid). ${employee.name} is told.`,
+      label: 'Reason', placeholder: 'e.g. Absent without informing', required: true, confirmText: 'Mark Loss of Pay', danger: true,
+    });
+    if (reason === null) return;
+    try { await api.markNoCheckin({ employee: employee.id, date: d.date, reason }); ui.toast.success('Marked as no check-in (Loss of Pay).'); onChanged(); }
+    catch (err) { ui.toast.error(err.message); }
+  };
+  const removeLop = async () => {
+    const reason = await ui.prompt({
+      title: `Remove Loss of Pay: ${employee.name}`, message: `${niceDate(d.date)} will no longer be unpaid.`,
+      label: 'Reason', placeholder: 'e.g. Was at work, forgot to check in', required: true, confirmText: 'Remove LOP',
+    });
+    if (reason === null) return;
+    try { await api.revokeLeave(autoLop.id, [d.date], reason); ui.toast.success('Loss of Pay removed.'); onChanged(); }
+    catch (err) { ui.toast.error(err.message); }
+  };
+  const markHoliday = async () => {
+    const name = await ui.prompt({
+      title: 'Mark as holiday', message: `${niceDate(d.date)} becomes a holiday for everyone (paid, no check-in needed). Leave or Loss of Pay on that day is given back.`,
+      label: 'Holiday name', placeholder: 'e.g. Office closed', required: true, confirmText: 'Mark holiday',
+    });
+    if (name === null) return;
+    try {
+      const res = await api.addHoliday({ date: d.date, end_date: d.date, name, kind: 'COMPANY' });
+      ui.toast.success(res.classes_that_day ? `Holiday added. ${res.classes_that_day} class(es) fall on it: move or cancel them in LMS.` : 'Holiday added.');
+      onChanged();
+    } catch (err) { ui.toast.error(err.message); }
+  };
+  const removeHoliday = async () => {
+    if (!(await ui.confirm({ title: 'Remove this holiday?', message: `${d.holiday}, ${niceDate(d.date)}. It becomes a normal working day for everyone.`, confirmText: 'Remove holiday', danger: true }))) return;
+    try {
+      const list = await api.getHolidays(d.date.slice(0, 4));
+      const h = (Array.isArray(list) ? list : list.results || []).find((x) => x.date === d.date);
+      if (h) await api.deleteHoliday(h.id);
+      ui.toast.success('Holiday removed.'); onChanged();
+    } catch (err) { ui.toast.error(err.message); }
+  };
   const st = DAY_STYLE[d.kind] || DAY_STYLE.not_marked;
   const label = d.kind === 'no_checkin' ? 'Loss of Pay (no check-in)' : d.kind === 'lop' ? 'Loss of Pay' : d.kind === 'sunday' ? 'Sunday'
     : d.kind === 'future' ? 'Upcoming' : d.kind === 'left' ? 'After leaving' : d.kind === 'wfh_planned' ? 'Work from home (planned)' : st.label === 'WFH' ? 'Work from home' : st.label;
@@ -907,8 +957,8 @@ function DayDetails({ d }) {
       {d.holiday && <p className="text-purple-700">{d.holiday}</p>}
       {r && r.check_in ? (
         <dl className="space-y-1.5">
-          {row('Check-in', <>{r.check_in}{r.is_late && <span className="text-amber-700"> · late {r.late_minutes} min</span>}</>)}
-          {row('Check-out', <>{r.check_out || (r.missed_check_out ? 'Missed' : '—')}{r.left_early && <span className="text-amber-700"> · early {r.early_minutes} min</span>}</>)}
+          {row('Check-in', <>{ampm(r.check_in)}{r.is_late && <span className="text-amber-700"> · late {r.late_minutes} min</span>}</>)}
+          {row('Check-out', <>{ampm(r.check_out) || (r.missed_check_out ? 'Missed' : '—')}{r.left_early && <span className="text-amber-700"> · early {r.early_minutes} min</span>}</>)}
           {row('Hours', `${r.hours} h`)}
           {row('Place', r.status === 'WFH' ? 'Work from home' : r.verified ? 'Office (verified)' : 'Office')}
         </dl>
@@ -924,6 +974,15 @@ function DayDetails({ d }) {
       ))}
       {d.lop && <p className="p-2 rounded-lg bg-rose-50 text-rose-700 font-semibold">Unpaid day in salary ({LOP_WHY[d.lop] || d.lop}).</p>}
       {r?.notes && <p className="text-[11px] text-slate-500 whitespace-pre-line border-t border-slate-100 pt-2">{r.notes}</p>}
+      {canManage && (canMarkLop || (autoLop && !isSelf) || d.weekday !== 6) && (
+        <div className="flex flex-wrap gap-1.5 border-t border-slate-100 pt-3">
+          {canMarkLop && <button onClick={markLop} className="px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200">Mark no check-in (LOP)</button>}
+          {autoLop && !isSelf && <button onClick={removeLop} className="px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-white text-rose-600 hover:bg-rose-50 border border-rose-200">Remove LOP</button>}
+          {d.weekday !== 6 && (d.holiday
+            ? <button onClick={removeHoliday} className="px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-white text-purple-700 hover:bg-purple-50 border border-purple-200">Remove holiday</button>
+            : <button onClick={markHoliday} className="px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-purple-50 text-purple-700 hover:bg-purple-100 border border-purple-200">Mark as holiday</button>)}
+        </div>
+      )}
     </div>
   );
 }

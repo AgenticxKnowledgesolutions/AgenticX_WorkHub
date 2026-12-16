@@ -14,6 +14,7 @@ from django.db.models import Q
 from django.utils import timezone
 
 from .services import CLASSES_LINK
+from apps.accounts.timefmt import ampm
 
 OPEN_TASK = ('ASSIGNED', 'ACKNOWLEDGED', 'IN_PROGRESS', 'PENDING', 'REWORK_REQUIRED')
 OPEN_CLASS = ('SCHEDULED', 'IN_PROGRESS', 'RESCHEDULED')
@@ -99,7 +100,7 @@ def build_alerts(user):
                                            date_time__date=today, date_time__gte=now - timedelta(minutes=30))
                     .distinct().order_by('date_time'))
         for m in meetings[:3]:
-            out.append(_a(f'meeting-{m.id}', f'Meeting today at {timezone.localtime(m.date_time):%H:%M}', m.title,
+            out.append(_a(f'meeting-{m.id}', f'Meeting today at {ampm(timezone.localtime(m.date_time))}', m.title,
                           '/meetings', 'INFO', 'MEETING'))
 
         # Overdue meeting action items
@@ -120,7 +121,7 @@ def build_alerts(user):
             upcoming = ClassSchedule.objects.filter(Q(trainer=me, substitute_trainer__isnull=True) | Q(substitute_trainer=me),
                                                     status__in=OPEN_CLASS, scheduled_date=today, start_time__gte=now.time()).order_by('start_time').first()
             if upcoming:
-                out.append(_a('class-next', f'Next class at {upcoming.start_time:%H:%M}',
+                out.append(_a('class-next', f'Next class at {ampm(upcoming.start_time)}',
                               f'{upcoming.batch.name}: {upcoming.topic}' + (f' • {upcoming.classroom or upcoming.batch.venue}' if (upcoming.classroom or upcoming.batch.venue) else ''),
                               CLASSES_LINK, 'INFO', 'CLASS'))
 

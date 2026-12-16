@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import TimeInput from '../components/TimeInput';
 import { api } from '../services/api';
 import { ui } from '../components/DialogProvider';
 import { useAuth } from '../context/AuthContext';
@@ -6,7 +7,7 @@ import { useSearchParams } from 'react-router-dom';
 import Badge from '../components/Badge';
 import Modal from '../components/Modal';
 import { PROGRAMS, programByView, programByType } from '../utils/programs';
-import { niceRange } from '../utils/dates';
+import { niceRange, ampm } from '../utils/dates';
 import {
   GraduationCap,
   BookOpen,
@@ -331,7 +332,7 @@ export default function LmsTraining() {
     return (
       <tr key={cls.id} onClick={() => setDetailId(cls.id)} className="hover:bg-blue-50/40 cursor-pointer align-top">
         {showDate && <td className="px-3 py-2.5 whitespace-nowrap text-slate-600">{new Date(`${cls.scheduled_date}T00:00:00`).toLocaleDateString([], { day: 'numeric', month: 'short', weekday: 'short' })}</td>}
-        <td className="px-3 py-2.5 whitespace-nowrap font-mono font-semibold text-slate-700">{cls.start_time?.slice(0, 5)}–{cls.end_time?.slice(0, 5)}</td>
+        <td className="px-3 py-2.5 whitespace-nowrap font-mono font-semibold text-slate-700">{ampm(cls.start_time)}–{ampm(cls.end_time)}</td>
         <td className="px-3 py-2.5"><div className="font-semibold text-slate-900">{cls.batch_name}</div><div className="text-[10px] text-slate-500">{cls.course_title}</div><div className="text-[10px] font-mono text-slate-400">{cls.batch_code}{classScope === 'all' && isOtherType(cls) ? ` • ${programByType(cls.program_type).single}` : ''}</div></td>
         <td className="px-3 py-2.5 text-slate-700">{roomOf(cls) || <span className="text-slate-300">—</span>}</td>
         <td className="px-3 py-2.5 text-slate-800">{cls.topic}
@@ -390,7 +391,7 @@ export default function LmsTraining() {
         : 'p-4 hover:bg-slate-50/70 transition-all flex flex-col md:flex-row md:items-center justify-between gap-4'}>
         {compact ? (
           <>
-            <span className="text-[11px] font-mono font-bold text-slate-700 block">{cls.start_time?.slice(0, 5)}–{cls.end_time?.slice(0, 5)}</span>
+            <span className="text-[11px] font-mono font-bold text-slate-700 block">{ampm(cls.start_time)}–{ampm(cls.end_time)}</span>
             {cls.status === 'COMPLETED' && <span className="text-[10px] font-bold text-emerald-700 block" title={cls.completion_notes}>✓ Done</span>}
             {cls.status === 'CANCELLED' && <span className="text-[10px] font-bold text-slate-500 block">Cancelled</span>}
             <span className="text-[11px] font-bold text-blue-800 block leading-tight break-words line-clamp-2" title={`${cls.batch_name} • ${cls.course_title} • ${cls.topic}`}>{cls.batch_name}{classScope === 'all' && isOtherType(cls) ? ` (${programByType(cls.program_type).single})` : ''}</span>
@@ -403,7 +404,7 @@ export default function LmsTraining() {
                 <span className="text-[10px] uppercase font-bold text-blue-500">
                   {new Date(`${cls.scheduled_date}T00:00:00`).toLocaleDateString([], { day: 'numeric', month: 'short', year: '2-digit' })}
                 </span>
-                <span className="text-xs font-mono font-black">{cls.start_time?.slice(0, 5)}</span>
+                <span className="text-xs font-mono font-black">{ampm(cls.start_time)}</span>
               </div>
               <div className="space-y-1">
                 <div className="flex items-center gap-2 flex-wrap">
@@ -420,7 +421,7 @@ export default function LmsTraining() {
                 <h4 className="text-sm font-semibold text-slate-800">{cls.topic}</h4>
                 <p className="text-xs text-slate-500">Class: <strong className="text-slate-700">{cls.course_title}</strong>{roomOf(cls) ? <> • Classroom: <strong className="text-slate-700">{roomOf(cls)}</strong></> : ''}</p>
                 <p className="text-xs text-slate-500">
-                  Trainer: <strong className="text-slate-700">{cls.trainer_name}</strong> • {cls.start_time?.slice(0, 5)} - {cls.end_time?.slice(0, 5)}
+                  Trainer: <strong className="text-slate-700">{cls.trainer_name}</strong> • {ampm(cls.start_time)} - {ampm(cls.end_time)}
                 </p>
                 {cls.substitution_reason && <p className="text-[11px] text-purple-700">Substitution reason: {cls.substitution_reason}</p>}
                 {cls.status === 'COMPLETED' && (
@@ -429,7 +430,7 @@ export default function LmsTraining() {
                     <div className="text-[11px] text-emerald-700">
                       {cls.students_present_count ?? '—'} students present
                       {cls.completed_by_name ? ` • Marked by ${cls.completed_by_name}` : ''}
-                      {cls.completed_at ? ` on ${new Date(cls.completed_at).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}` : ''}
+                      {cls.completed_at ? ` on ${new Date(cls.completed_at).toLocaleString([], { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', hour12: true })}` : ''}
                     </div>
                   </div>
                 )}
@@ -488,7 +489,7 @@ export default function LmsTraining() {
   const handleCancelClass = async (cls) => {
     const reason = await ui.prompt({
       title: 'Cancel class',
-      message: `"${cls.topic}" on ${cls.scheduled_date}, ${cls.start_time?.slice(0, 5)}-${cls.end_time?.slice(0, 5)}`,
+      message: `"${cls.topic}" on ${cls.scheduled_date}, ${ampm(cls.start_time)}-${ampm(cls.end_time)}`,
       label: 'Reason for cancelling', placeholder: 'e.g. Public holiday', required: true, multiline: true,
       confirmText: 'Cancel Class', cancelText: 'Keep Class', danger: true,
     });
@@ -1137,8 +1138,8 @@ Save the batch and update its classes?`, confirmText: 'Save and update classes' 
               </div>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div><label className={label}>Start time *</label><input required type="time" className={input} value={genFor.start_time} onChange={(e) => setGenFor({ ...genFor, start_time: e.target.value })} /></div>
-              <div><label className={label}>End time *</label><input required type="time" className={input} value={genFor.end_time} onChange={(e) => setGenFor({ ...genFor, end_time: e.target.value })} /></div>
+              <div><label className={label}>Start time *</label><TimeInput required ariaLabel="Start time" value={genFor.start_time} onChange={(v) => setGenFor({ ...genFor, start_time: v })} /></div>
+              <div><label className={label}>End time *</label><TimeInput required ariaLabel="End time" value={genFor.end_time} onChange={(v) => setGenFor({ ...genFor, end_time: v })} /></div>
             </div>
             <div><label className={label}>Trainer *</label>
               <select required className={input} value={genFor.trainer} onChange={(e) => setGenFor({ ...genFor, trainer: e.target.value })}>
@@ -1215,8 +1216,8 @@ Save the batch and update its classes?`, confirmText: 'Save and update classes' 
             <div><label className={label}>Topic *</label><input required className={input} value={classForm.topic} onChange={(e) => setClassForm({ ...classForm, topic: e.target.value })} /></div>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div><label className={label}>Date *</label><input required type="date" min={formBatch?.start_date} max={formBatch?.end_date} className={input} value={classForm.scheduled_date} onChange={(e) => setClassForm({ ...classForm, scheduled_date: e.target.value })} /></div>
-              <div><label className={label}>Start *</label><input required type="time" className={input} value={classForm.start_time} onChange={(e) => setClassForm({ ...classForm, start_time: e.target.value })} /></div>
-              <div><label className={label}>End *</label><input required type="time" className={input} value={classForm.end_time} onChange={(e) => setClassForm({ ...classForm, end_time: e.target.value })} /></div>
+              <div><label className={label}>Start *</label><TimeInput required ariaLabel="Start time" value={classForm.start_time} onChange={(v) => setClassForm({ ...classForm, start_time: v })} /></div>
+              <div><label className={label}>End *</label><TimeInput required ariaLabel="End time" value={classForm.end_time} onChange={(v) => setClassForm({ ...classForm, end_time: v })} /></div>
             </div>
             <div><label className={label}>Classroom</label><input className={input} value={classForm.classroom || ''} onChange={(e) => setClassForm({ ...classForm, classroom: e.target.value })} placeholder={formBatch?.venue ? `Leave blank to use the batch venue: ${formBatch.venue}` : 'e.g. Room 2, Lab 1 or online link'} /></div>
             <div className="flex justify-end gap-2 pt-2"><button type="button" onClick={() => setClassForm(null)} className={btnGhost}>Cancel</button><button type="submit" className={btnPrimary}>Save Class</button></div>
@@ -1245,7 +1246,7 @@ Save the batch and update its classes?`, confirmText: 'Save and update classes' 
       <Modal isOpen={!!substituteFor} onClose={() => setSubstituteFor(null)} title="Assign Substitute Trainer">
         {substituteFor && (
           <form onSubmit={saveSubstitute} className="space-y-3">
-            <p className="text-xs text-slate-500">{substituteFor.cls.topic} — {substituteFor.cls.scheduled_date}, {substituteFor.cls.start_time?.slice(0, 5)}-{substituteFor.cls.end_time?.slice(0, 5)} (trainer: {substituteFor.cls.trainer_name})</p>
+            <p className="text-xs text-slate-500">{substituteFor.cls.topic} — {substituteFor.cls.scheduled_date}, {ampm(substituteFor.cls.start_time)}-{ampm(substituteFor.cls.end_time)} (trainer: {substituteFor.cls.trainer_name})</p>
             <div><label className={label}>Substitute Trainer *</label>
               <select required className={input} value={substituteFor.trainer} onChange={(e) => setSubstituteFor({ ...substituteFor, trainer: e.target.value })}>
                 <option value="">Select a trainer…</option>
@@ -1432,7 +1433,7 @@ function StudentsModal({ batch, canManage, onClose }) {
 // Director/Admin: the whole month at a glance, and which trainer is free on which day,
 // so it is easy to see who can take the next batch.
 const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-const t5 = (t) => (t || '').slice(0, 5);
+const t5 = (t) => ampm(t);
 const whoTeaches = (c) => String(c.substitute_trainer || c.trainer || '');
 
 function MonthView({ monthStart, setMonthStart, mode, setMode, allClasses, filteredClasses, trainers, leave, holidays = {}, openDay }) {

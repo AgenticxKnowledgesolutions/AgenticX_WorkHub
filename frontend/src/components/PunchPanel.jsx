@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { ampm } from '../utils/dates';
 import { Building2, Home, LogIn, LogOut, Loader2, MapPin, CheckCircle2, AlertTriangle, ShieldCheck } from 'lucide-react';
 import { api } from '../services/api';
 import { ui } from './DialogProvider';
@@ -10,7 +11,7 @@ import { getDeviceLocation } from '../utils/location';
 // Used in the top-bar Punch window and on the Attendance page. Tells the rest of the app
 // about changes with the 'attendance-changed' browser event.
 
-const t5 = (t) => (t ? t.slice(0, 5) : '');
+const t5 = (t) => ampm(t);
 
 export default function PunchPanel({ onDone }) {
   const [info, setInfo] = useState(null);

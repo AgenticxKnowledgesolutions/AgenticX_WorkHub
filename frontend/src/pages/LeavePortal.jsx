@@ -225,7 +225,7 @@ export default function LeavePortal() {
             <h1 className="text-xl font-bold text-slate-900">Leave & Work From Home</h1>
           </div>
           <div className="mt-2 flex flex-wrap gap-1.5">
-            {['1 Casual Leave a month (carry up to 3)', 'Comp-off: use in the same month', 'Work from home: up to 3 days a week'].map((t) => (
+            {['1 Casual Leave a month (carry up to 3)', 'Comp-off: use in the same month', 'Work from home: needs approval'].map((t) => (
               <span key={t} className="inline-flex items-center px-2 py-0.5 rounded-md bg-slate-100 text-[11px] font-semibold text-slate-600">{t}</span>
             ))}
           </div>
@@ -273,13 +273,14 @@ export default function LeavePortal() {
       {summary?.by_month && <MonthWiseLeave summary={summary} />}
 
       <div className="flex border-b border-slate-200 gap-5 overflow-x-auto">
-        {[['leave', `Leave requests (${requests.length})`], ['wfh', `Work from home (${wfhList.length})`], ['comp', `Comp-off (${compList.length})`]].map(([id, text]) => (
+        {[['leave', `Leave requests (${requests.length})`], ['wfh', `Work from home (${wfhList.length})`], ['comp', `Comp-off (${compList.length})`], ['balance', 'Leave Balance']].map(([id, text]) => (
           <button key={id} onClick={() => setTab(id)} className={`pb-3 text-xs font-bold border-b-2 whitespace-nowrap ${tab === id ? 'border-blue-600 text-blue-600' : 'border-transparent text-slate-500 hover:text-slate-800'}`}>{text}</button>
         ))}
       </div>
 
       {tab === 'wfh' && <WfhTable rows={wfhList} canManage={canManage} myCode={myCode} reload={loadLeaveData} />}
       {tab === 'comp' && <CompTable rows={compList} canManage={canManage} reload={loadLeaveData} />}
+      {tab === 'balance' && <BalanceTable canManage={canManage} />}
 
       {/* Leave Requests Table */}
       {tab === 'leave' && <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
@@ -390,8 +391,8 @@ export default function LeavePortal() {
             } catch (err) { ui.toast.error(err.message); }
           }}>
             <p className="text-xs font-bold text-indigo-700 bg-indigo-50 border border-indigo-100 rounded-lg px-3 py-2">{WFH_SUB}: work online from home or any other place.</p>
-            <p className="text-[11px] text-slate-500">Up to 3 working days a week. You can apply in advance or on the same day. On a WFH day, choose "Work from home" when you check in.
-              {summary ? ` This week: ${summary.wfh.this_week} of ${summary.wfh.limit} used.` : ''}</p>
+            <p className="text-[11px] text-slate-500">You can apply in advance or on the same day. On a WFH day, choose "Work from home" when you check in.
+              {summary ? ` This week so far: ${summary.wfh.this_week} day(s).` : ''}</p>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div><label className="block text-xs font-bold text-slate-700 mb-1">From Date</label>
                 <input type="date" required min={todayStr} value={wfhForm.start_date} className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg"
@@ -682,7 +683,7 @@ function LeaveSummaryCards({ summary }) {
         </div>
         <div className="mt-3 flex items-baseline gap-2">
           <span className="text-3xl font-extrabold text-slate-900">{summary.wfh.this_week}</span>
-          <span className="text-xs text-slate-400">of {summary.wfh.limit} days used</span>
+          <span className="text-xs text-slate-400">day(s) this week</span>
         </div>
         <p className="mt-1 text-[11px] text-slate-500">Apply in advance or on the day. Pending requests count too.</p>
       </div>
@@ -785,7 +786,7 @@ function WfhTable({ rows, canManage, myCode, reload }) {
     <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-x-auto">
       <div className="p-4 border-b border-slate-100 bg-slate-50/50">
         <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700">Work From Home Requests ({rows.length})</h3>
-        <p className="text-[11px] font-semibold text-indigo-600 mt-0.5">{WFH_SUB} • up to 3 days a week</p>
+        <p className="text-[11px] font-semibold text-indigo-600 mt-0.5">{WFH_SUB}</p>
       </div>
       <table className="w-full text-left text-xs min-w-[720px]">
         <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase tracking-wider text-[11px]">
@@ -848,6 +849,59 @@ function CompTable({ rows, canManage, reload }) {
           ))}
         </tbody>
       </table>
+    </div>
+  );
+}
+
+// ---------- Leave Balance tab (owner, 16 Dec 2026) ----------
+// Everyone has the tab: Director/Admin see every active employee, others see only themselves.
+function BalanceTable({ canManage }) {
+  const [data, setData] = useState(null);
+  const [q, setQ] = useState('');
+  useEffect(() => { api.getLeaveBalanceList().then(setData).catch((e) => { ui.toast.error(e.message); setData({ results: [] }); }); }, []);
+  if (!data) return <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center text-xs text-slate-400">Loading…</div>;
+  const term = q.trim().toLowerCase();
+  const rows = data.results.filter((r) => !term || `${r.employee_name} ${r.employee_id_code} ${r.designation} ${r.department}`.toLowerCase().includes(term));
+  const num = (v, tone) => <span className={`font-extrabold ${Number(v) ? tone : 'text-slate-300'}`}>{Number(v) ? v : 0}</span>;
+  return (
+    <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+      <div className="p-4 border-b border-slate-100 bg-slate-50/50 flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700">{canManage ? 'Leave balance: everyone' : 'My leave balance'}</h3>
+          <p className="text-[11px] text-slate-500 mt-0.5">Leave you can still take in {data.month} {data.year} (pending requests already taken off).</p>
+        </div>
+        {canManage && data.results.length > 5 && (
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search name, ID, job…" className="px-3 py-1.5 text-xs border border-slate-200 rounded-lg w-full sm:w-56" />
+        )}
+      </div>
+      <div className="overflow-x-auto">
+        <table className="w-full text-left text-xs min-w-[720px]">
+          <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase tracking-wider text-[11px]">
+            <tr>
+              <th className="px-5 py-3 font-bold">Employee</th>
+              <th className="px-5 py-3 font-bold text-center">Casual Leave available</th>
+              <th className="px-5 py-3 font-bold text-center">Comp-off available</th>
+              <th className="px-5 py-3 font-bold text-center">CL used this year</th>
+              <th className="px-5 py-3 font-bold text-center">Loss of Pay this year</th>
+              <th className="px-5 py-3 font-bold text-center">Waiting for approval</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-100">
+            {rows.length === 0 && <tr><td colSpan={6} className="px-5 py-10 text-center text-slate-400">No one to show.</td></tr>}
+            {rows.map((r) => (
+              <tr key={r.employee} className="hover:bg-slate-50/70">
+                <td className="px-5 py-3"><span className="font-bold text-slate-900">{r.employee_name}</span>
+                  <span className="text-[10px] text-slate-400 block">{[r.employee_id_code, r.designation].filter(Boolean).join(' • ')}</span></td>
+                <td className="px-5 py-3 text-center"><span className="text-base">{num(r.cl_available, 'text-blue-700')}</span><span className="text-[10px] text-slate-400"> of {r.cl_month_total}</span></td>
+                <td className="px-5 py-3 text-center text-base">{num(r.comp_available, 'text-emerald-700')}</td>
+                <td className="px-5 py-3 text-center">{num(r.cl_used_year, 'text-slate-700')}</td>
+                <td className="px-5 py-3 text-center">{num(r.lop_year, 'text-rose-600')}</td>
+                <td className="px-5 py-3 text-center">{num(r.pending_days, 'text-amber-600')}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }

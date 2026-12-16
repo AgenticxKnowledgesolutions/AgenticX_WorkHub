@@ -11,6 +11,7 @@ from apps.accounts.permissions import get_employee
 from apps.employees.models import Employee
 from .models import DailyReport
 from .serializers import DailyReportSerializer
+from apps.accounts.timefmt import ampm
 
 # Daily work report rules (owner decision, 26 Nov 2026):
 # - Director: sees all reports and the missing list; reviews reports (mark reviewed + comment).
@@ -20,9 +21,9 @@ from .serializers import DailyReportSerializer
 # - Who must submit: active employees except Director and Admin, on working days (not Sunday),
 #   and not when on approved leave that day. One report per person per day. Never deleted.
 
-# Owner, 10 Dec 2026: the Director also submits a daily report; the Admin reviews it.
-EXEMPT_ROLES = ('admin',)
-DIRECTOR_REPORTS_FROM = date(2026, 12, 10)   # days before this aren't "missed" for the Director
+# Owner, 16 Dec 2026: report rules are for staff only; the Director and Admin don't submit
+# (10-15 Dec 2026 the Director submitted to the Admin).
+EXEMPT_ROLES = ('director', 'admin')
 
 
 def sees_all_reports(user):
@@ -55,7 +56,7 @@ def required_employees(day):
     return (Employee.objects.select_related('department', 'designation', 'user')
             .filter(employment_status='ACTIVE', user__isnull=False, user__is_active=True,
                     date_of_joining__lte=day)
-            .exclude(user__role__in=EXEMPT_ROLES if day >= DIRECTOR_REPORTS_FROM else EXEMPT_ROLES + ('director',))
+            .exclude(user__role__in=EXEMPT_ROLES)
             .exclude(id__in=on_leave)
             .order_by('full_name'))
 
@@ -119,7 +120,7 @@ def today_context(me, today):
         'tasks_completed_today': [task(t) for t in done],
         'tasks_open': [task(t) for t in open_tasks],
         'classes_today': [{
-            'time': f"{c.start_time.strftime('%H:%M')}-{c.end_time.strftime('%H:%M')}",
+            'time': f"{ampm(c.start_time)}-{ampm(c.end_time)}",
             'batch': c.batch.name, 'course': c.batch.course.title, 'topic': c.topic,
             'status': c.get_status_display(), 'substitute': c.substitute_trainer_id == me.id,
         } for c in classes],

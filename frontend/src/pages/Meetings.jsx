@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { niceDate } from '../utils/dates';
+import TimeInput from '../components/TimeInput';
+import { niceDate, clockTime } from '../utils/dates';
 import { api } from '../services/api';
 import { ui } from '../components/DialogProvider';
 import { useAuth } from '../context/AuthContext';
@@ -19,8 +20,8 @@ const listOf = (r) => (r && r.results) || r || [];
 const input = 'w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 bg-white';
 const label = 'block text-xs font-bold text-slate-700 mb-1.5';
 const toLocalInput = (iso) => { const d = new Date(iso); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 16); };
-const fmtWhen = (iso) => new Date(iso).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
-const fmtTime = (d) => d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+const fmtWhen = (iso) => new Date(iso).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true });
+const fmtTime = (d) => clockTime(d);
 const timeRange = (iso, mins) => { const s = new Date(iso); const e = new Date(s.getTime() + mins * 60000); return `${fmtTime(s)} – ${fmtTime(e)}`; };
 const isLink = (t) => /^https?:\/\//i.test((t || '').trim());
 const dayKey = (iso) => { const d = new Date(iso); return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`; };
@@ -322,7 +323,13 @@ export default function Meetings() {
             <div><label className={label}>Title *</label><input required className={input} value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} placeholder="e.g. Monthly batch review" /></div>
 
             <div className="space-y-4">
-              <div className="sm:w-1/2"><label className={label}>Date & time *</label><input required type="datetime-local" className={input} value={form.date_time} onChange={(e) => setForm({ ...form, date_time: e.target.value })} /></div>
+              <div className="sm:w-1/2"><label className={label}>Date & time *</label>
+                <div className="flex flex-col gap-1.5">
+                  <input required type="date" className={input} value={(form.date_time || '').slice(0, 10)}
+                    onChange={(e) => setForm({ ...form, date_time: `${e.target.value}T${(form.date_time || '').slice(11, 16) || '10:00'}` })} />
+                  <TimeInput required ariaLabel="Meeting time" value={(form.date_time || '').slice(11, 16)}
+                    onChange={(v) => setForm({ ...form, date_time: `${(form.date_time || '').slice(0, 10) || new Date().toLocaleDateString('en-CA')}T${v}` })} />
+                </div></div>
               <div>
                 <label className={label}>How long? *</label>
                 <div className="flex flex-wrap gap-1.5">

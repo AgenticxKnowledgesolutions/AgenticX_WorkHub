@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../context/AuthContext';
-import { niceDate, niceRange, niceDays } from '../utils/dates';
+import { niceDate, niceRange, niceDays, clockTime } from '../utils/dates';
 import { api } from '../services/api';
 import { ui } from '../components/DialogProvider';
 import Badge from '../components/Badge';
@@ -430,7 +430,7 @@ export default function TaskManager() {
                     <div className="flex items-center justify-between font-bold text-slate-800">
                       <span>{c.author_name || c.author_email}</span>
                       <span className="text-[10px] text-slate-400 font-normal">
-                        {new Date(c.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                        {clockTime(c.created_at)}
                       </span>
                     </div>
                     <p className="mt-1 text-slate-700">{c.comment}</p>

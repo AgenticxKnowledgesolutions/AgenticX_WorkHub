@@ -40,7 +40,7 @@ const relevant = (r) => {
   });
 };
 
-const fmtTime = (t) => new Date(t).toLocaleString([], { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+const fmtTime = (t) => new Date(t).toLocaleString([], { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit', hour12: true });
 const show = (v) => (v === null || v === undefined || v === '' ? '—' : typeof v === 'boolean' ? (v ? 'Yes' : 'No') : String(v));
 const actionColour = (a) => /failed|deleted|cancel/i.test(a) ? 'text-rose-700 bg-rose-50 border-rose-200'
   : /created|logged in|password/i.test(a) ? 'text-emerald-700 bg-emerald-50 border-emerald-200'

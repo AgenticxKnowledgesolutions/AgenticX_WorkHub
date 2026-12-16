@@ -10,6 +10,7 @@ from datetime import timedelta
 
 from django.db import transaction
 from django.utils import timezone
+from apps.accounts.timefmt import ampm
 
 REMIND_BEFORE_MIN = 10
 
@@ -31,7 +32,7 @@ def send_due_meeting_reminders():
             if m.organizer_id:
                 people.append(m.organizer)
             minutes = max(1, round((m.date_time - now).total_seconds() / 60))
-            when = timezone.localtime(m.date_time).strftime('%H:%M')
+            when = ampm(timezone.localtime(m.date_time))
             where = f' • {m.location_or_link}' if m.location_or_link else ''
             notify(people, f'Meeting in {minutes} min: {m.title}', f'Starts at {when}{where}.',
                    'MEETING', '/meetings', 'WARNING', include_actor=True)
