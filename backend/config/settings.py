@@ -304,5 +304,10 @@ JOBS_TOKEN = os.environ.get('JOBS_TOKEN', '').strip()
 BACKUP_HOUR = int(os.environ.get('BACKUP_HOUR', '20'))      # nightly backup from 8 PM (India time)
 BACKUP_KEEP_DAYS = int(os.environ.get('BACKUP_KEEP_DAYS', '30'))
 
+# Admin "Data clean-up" page for removing TEST data (owner, 9 Dec 2026; brought back 17 Dec 2026).
+# On this computer it is on by default. On the hosting server it is OFF unless the Render setting
+# ALLOW_DATA_CLEANUP=True is added on purpose; remove it again once real use starts.
+ALLOW_DATA_CLEANUP = os.environ.get('ALLOW_DATA_CLEANUP', 'True' if DEBUG else 'False').lower() in ('true', '1', 'yes')
+
 # A login that is not used for this many days ends; the person logs in again (2 Dec 2026).
 LOGIN_IDLE_DAYS = int(os.environ.get('LOGIN_IDLE_DAYS', '7'))

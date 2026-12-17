@@ -3,7 +3,7 @@
 - Director adds/edits employees; Admin views all details (read only); others see a basic directory.
 - Adding creates the login (no password) and emails a set-password link; editing emails a notice.
 - The employee sets a password via the link, then can change it after logging in.
-- Never deleted; Inactive/Resigned blocks login immediately.
+- Inactive/Resigned blocks login immediately. Delete for good: Director/Admin (17 Dec 2026).
 """
 import re
 from datetime import date
@@ -46,8 +46,8 @@ class EmployeeRulesTest(TestCase):
                 'emergency_contact_name': 'Rahul (Brother)', 'emergency_contact_phone': '9847012345', **extra}
         return self.client.post('/api/v1/org/employees/', data, content_type='application/json', **self.auth(as_role))
 
-    def test_only_director_can_add(self):
-        for role in ['admin', 'trainer', 'intern']:
+    def test_only_director_or_admin_can_add(self):
+        for role in ['trainer', 'intern']:
             self.assertEqual(self.new_emp(role).status_code, 403, role)
         r = self.new_emp()
         self.assertEqual(r.status_code, 201, r.content)
@@ -89,7 +89,7 @@ class EmployeeRulesTest(TestCase):
         emp_id = self.new_emp().json()['id']
         mail.outbox.clear()
         url = f'/api/v1/org/employees/{emp_id}/'
-        self.assertEqual(self.client.patch(url, {'phone': '9496111111'}, content_type='application/json', **self.auth('admin')).status_code, 403)
+        self.assertEqual(self.client.patch(url, {'phone': '9496111111'}, content_type='application/json', **self.auth('intern')).status_code, 403)
         r = self.client.patch(url, {'phone': '9496111111', 'role': 'trainer'}, content_type='application/json', **self.auth('director'))
         self.assertEqual(r.status_code, 200, r.content)
         self.assertEqual(User.objects.get(email='new.person@example.com').role, 'trainer')
@@ -147,7 +147,7 @@ class EmployeeRulesTest(TestCase):
     def test_deactivate_blocks_login_and_no_delete(self):
         h = self.auth('trainer')
         url = f"/api/v1/org/employees/{self.emps['trainer'].id}/"
-        self.assertEqual(self.client.delete(url, **self.auth('director')).status_code, 405)
+        self.assertEqual(self.client.delete(url, **self.auth('director')).status_code, 400)   # delete needs ?confirm=<Employee ID>
         r = self.client.patch(url, {'employment_status': 'RESIGNED'}, content_type='application/json', **self.auth('director'))
         self.assertEqual(r.status_code, 200)
         self.assertEqual(self.client.get('/api/v1/org/employees/', **h).status_code, 401)   # old session ended
@@ -172,13 +172,13 @@ class EmployeeRulesTest(TestCase):
 
     def test_resend_invite_director_only(self):
         url = f"/api/v1/org/employees/{self.emps['trainer'].id}/send-invite/"
-        self.assertEqual(self.client.post(url, **self.auth('admin')).status_code, 403)
+        self.assertEqual(self.client.post(url, **self.auth('intern')).status_code, 403)
         self.assertEqual(self.client.post(url, **self.auth('director')).status_code, 200)
         self.assertEqual(mail.outbox[-1].to, ['trainer@agenticx.co.in'])
 
     def test_login_link_without_email(self):
         url = f"/api/v1/org/employees/{self.emps['trainer'].id}/login-link/"
-        self.assertEqual(self.client.post(url, **self.auth('admin')).status_code, 403)
+        self.assertEqual(self.client.post(url, **self.auth('intern')).status_code, 403)
         r = self.client.post(url, **self.auth('director'))
         self.assertEqual(r.status_code, 200, r.content)
         self.assertIn('/set-password?uid=', r.json()['link'])
@@ -217,8 +217,11 @@ class EmployeeRulesTest(TestCase):
     def test_admin_adds_director_director_adds_others(self):
         """Owner, 9 Dec 2026: the Admin adds the Director (who gets the login email); the Director adds
         everyone else and can't touch the Admin's account."""
-        # Admin: only Directors
-        self.assertEqual(self.new_emp('admin').status_code, 403)                       # receptionist
+        # Admin: every role except Admin (owner, 17 Dec 2026: only one Admin)
+        self.assertEqual(self.new_emp('admin').status_code, 201)                       # receptionist
+        self.assertEqual(self.new_emp('admin', role='admin', email='a3@example.com').status_code, 403)
+        trainer = f"/api/v1/org/employees/{self.emps['trainer'].id}/"
+        self.assertEqual(self.client.patch(trainer, {'role': 'admin'}, content_type='application/json', **self.auth('admin')).status_code, 403)
         r = self.new_emp('admin', role='director', email='newdir@example.com')
         self.assertEqual(r.status_code, 201, r.content)
         self.assertEqual(User.objects.get(email='newdir@example.com').role, 'director')
@@ -226,7 +229,8 @@ class EmployeeRulesTest(TestCase):
         new_id = r.json()['id']
         url = f'/api/v1/org/employees/{new_id}/'
         self.assertEqual(self.client.patch(url, {'phone': '9496222222'}, content_type='application/json', **self.auth('admin')).status_code, 200)
-        self.assertEqual(self.client.patch(url, {'role': 'trainer'}, content_type='application/json', **self.auth('admin')).status_code, 403)
+        self.assertEqual(self.client.patch(url, {'role': 'manager'}, content_type='application/json', **self.auth('admin')).status_code, 200)
+        self.assertEqual(self.client.patch(url, {'role': 'director'}, content_type='application/json', **self.auth('admin')).status_code, 200)
         self.assertEqual(self.client.post(f'{url}login-link/', **self.auth('admin')).status_code, 200)
         self.assertEqual(self.client.post(f'{url}send-invite/', **self.auth('admin')).status_code, 200)
         # Director: everyone except Admins
@@ -261,3 +265,71 @@ class EmployeeRulesTest(TestCase):
         intern_url = f"/api/v1/org/employees/{self.emps['intern'].id}/"
         self.assertEqual(self.client.patch(intern_url, {'role': 'intern', 'phone': '9496555555'}, content_type='application/json', **self.auth('director')).status_code, 200)
         self.assertEqual(self.client.patch(intern_url, {'role': 'trainer'}, content_type='application/json', **self.auth('director')).status_code, 200)
+
+    def test_delete_employee(self):
+        """Owner, 17 Dec 2026: Director/Admin delete a person for good (typing their Employee ID);
+        never yourself, never the Admin, never the only active Director."""
+        from apps.attendance.models import AttendanceRecord
+        trainer = self.emps['trainer']
+        AttendanceRecord.objects.create(employee=trainer, date=date(2026, 12, 1), status='PRESENT')
+        url = f'/api/v1/org/employees/{trainer.id}/'
+        self.assertEqual(self.client.delete(f'{url}?confirm={trainer.employee_id}', **self.auth('intern')).status_code, 403)
+        self.assertEqual(self.client.delete(f'{url}?confirm=WRONG', **self.auth('director')).status_code, 400)
+        self.assertEqual(self.client.delete(f'{url}?confirm={trainer.employee_id.lower()}', **self.auth('director')).status_code, 204)
+        self.assertFalse(Employee.objects.filter(pk=trainer.pk).exists())
+        self.assertFalse(User.objects.filter(email='trainer@agenticx.co.in').exists())
+        self.assertFalse(AttendanceRecord.objects.filter(employee_id=trainer.pk).exists())
+        # Director can't delete the Admin; nobody deletes themselves; the only Director stays
+        admin, director = self.emps['admin'], self.emps['director']
+        self.assertEqual(self.client.delete(f'/api/v1/org/employees/{admin.id}/?confirm={admin.employee_id}', **self.auth('director')).status_code, 403)
+        self.assertEqual(self.client.delete(f'/api/v1/org/employees/{admin.id}/?confirm={admin.employee_id}', **self.auth('admin')).status_code, 403)
+        self.assertEqual(self.client.delete(f'/api/v1/org/employees/{director.id}/?confirm={director.employee_id}', **self.auth('director')).status_code, 403)
+        self.assertEqual(self.client.delete(f'/api/v1/org/employees/{director.id}/?confirm={director.employee_id}', **self.auth('admin')).status_code, 400)
+        # Admin deletes staff too
+        intern = self.emps['intern']
+        self.assertEqual(self.client.delete(f'/api/v1/org/employees/{intern.id}/?confirm={intern.employee_id}', **self.auth('admin')).status_code, 204)
+
+    def test_delete_refused_with_history_and_warnings(self):
+        """Owner, 17 Dec 2026 ("fix all gap"): people with classes or a finalised salary slip can't be
+        deleted (set Resigned instead); open tasks given only to them are warned about."""
+        from datetime import timedelta
+        from apps.training.models import Course, Batch, ClassSchedule
+        from apps.tasks.models import Task
+        trainer = self.emps['trainer']
+        url = f'/api/v1/org/employees/{trainer.id}/'
+        course = Course.objects.create(course_code='C-DEL', title='C')
+        batch = Batch.objects.create(batch_id='B-DEL', name='B', course=course,
+                                     start_date=date.today() - timedelta(days=5), end_date=date.today() + timedelta(days=30))
+        cls = ClassSchedule.objects.create(batch=batch, trainer=trainer, topic='T', scheduled_date=date.today(),
+                                           start_time='10:00', end_time='11:00')
+        chk = self.client.get(f'{url}delete-check/', **self.auth('director')).json()
+        self.assertFalse(chk['can_delete'])
+        self.assertIn('class', chk['blocks'][0])
+        r = self.client.delete(f'{url}?confirm={trainer.employee_id}', **self.auth('director'))
+        self.assertEqual(r.status_code, 400)
+        self.assertIn('Resigned', r.json()['detail'])
+        self.assertTrue(Employee.objects.filter(pk=trainer.pk).exists())
+        self.assertEqual(self.client.get(f'{url}delete-check/', **self.auth('intern')).status_code, 403)
+        # Without classes: allowed, with warnings about the open task and the batch
+        cls.delete()
+        batch.assigned_trainers.add(trainer)
+        t = Task.objects.create(task_code='TSK-DEL-1', title='x', description='x', due_date=date.today())
+        t.assignees.add(trainer)
+        chk = self.client.get(f'{url}delete-check/', **self.auth('director')).json()
+        self.assertTrue(chk['can_delete'])
+        self.assertTrue(any('TSK-DEL-1' in w for w in chk['warnings']))
+        self.assertTrue(any('B-DEL' in w for w in chk['warnings']))
+        self.assertEqual(self.client.delete(f'{url}?confirm={trainer.employee_id}', **self.auth('director')).status_code, 204)
+        self.assertTrue(Task.objects.filter(pk=t.pk).exists())
+        # A finalised salary slip also blocks; a draft one doesn't
+        from apps.payroll.models import PayrollRun, Payslip
+        intern = self.emps['intern']
+        run = PayrollRun.objects.create(month=date(2026, 11, 1), status='DRAFT')
+        Payslip.objects.create(run=run, employee=intern, monthly_salary=10000, per_day=333)
+        iurl = f'/api/v1/org/employees/{intern.id}/'
+        self.assertTrue(self.client.get(f'{iurl}delete-check/', **self.auth('admin')).json()['can_delete'])
+        run.status = 'FINALIZED'
+        run.save()
+        chk = self.client.get(f'{iurl}delete-check/', **self.auth('admin')).json()
+        self.assertFalse(chk['can_delete'])
+        self.assertIn('salary slip', chk['blocks'][0])

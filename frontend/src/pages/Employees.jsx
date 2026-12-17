@@ -4,7 +4,7 @@ import { api } from '../services/api';
 import { ui } from '../components/DialogProvider';
 import { useAuth } from '../context/AuthContext';
 import Modal from '../components/Modal';
-import { Building2, Search, Plus, Mail, RefreshCw, Pencil, Send, Eye, Link2, Copy, Upload, Download, Phone, CalendarDays, Clock, UserRound, HeartPulse, Droplet } from 'lucide-react';
+import { Building2, Search, Plus, Mail, RefreshCw, Pencil, Send, Eye, Link2, Copy, Upload, Download, Phone, CalendarDays, Clock, UserRound, HeartPulse, Droplet, Trash2 } from 'lucide-react';
 import { niceDate, ampm } from '../utils/dates';
 
 // Access (owner decision, 21 Nov 2026): Director adds/edits; Admin views all details;
@@ -46,11 +46,37 @@ export default function Employees() {
   // 9 Dec 2026 (owner): the Admin adds the Director; the Director adds everyone else (never the Admin).
   const canEdit = isDirector || isAdmin;
   const canEditEmp = (emp) => (isDirector ? emp.user_role !== 'admin'
-    : isAdmin ? (emp.user_role === 'director' || emp.user === user?.id) : false);
+    : isAdmin ? true : false);
   // 9 Dec 2026 (owner): Intern is no longer offered; someone who already is an Intern keeps it until changed.
   const roleChoices = (f) => ROLES.filter((r) => (f?.id && f.email === user?.email) ? r.id === f.role
-    : isAdmin ? r.id === 'director' : r.id !== 'admin' && (r.id !== 'intern' || (f?.id && f._originalRole === 'intern')));
+    : r.id !== 'admin' && (r.id !== 'intern' || (f?.id && f._originalRole === 'intern')));
   const seesAll = ['director', 'admin'].includes(user?.role);
+  // 17 Dec 2026 (owner): delete staff for good. Never yourself or an Admin.
+  const canDeleteEmp = (emp) => canEditEmp(emp) && emp.user !== user?.id && emp.user_role !== 'admin';
+  const deleteEmp = async (emp) => {
+    let check;
+    try { check = await api.employeeDeleteCheck(emp.id); } catch (err) { ui.toast.error(err.message); return; }
+    if (!check.can_delete) {
+      await ui.alert({
+        title: `${emp.full_name} can't be deleted`,
+        message: `${emp.full_name} has ${check.blocks.join(' and ')}. Deleting would erase that history.\n\nInstead, press Edit and set the status to Resigned (or Inactive). Their login stops at once and the history is kept.`,
+      });
+      return;
+    }
+    const also = check.warnings.length ? `\n\nAlso:\n• ${check.warnings.join('\n• ')}` : '';
+    const typed = await ui.prompt({
+      title: `Delete ${emp.full_name}?`,
+      message: `This removes ${emp.full_name} and their login for good, with all their records: attendance, leave, daily reports, salary details and their documents. It cannot be undone.${also}\n\nTo keep their history, Edit them and set the status to Resigned instead.\n\nType their Employee ID (${emp.employee_id}) to confirm.`,
+      matchText: emp.employee_id, required: true, danger: true, confirmText: 'Delete for good',
+    });
+    if (typed == null) return;
+    try {
+      await api.deleteEmployee(emp.id, typed);
+      ui.toast.success(`${emp.full_name} was deleted.`);
+      setViewing(null);
+      loadOrgData();
+    } catch (err) { ui.toast.error(err.message); }
+  };
 
   const [employees, setEmployees] = useState([]);
   const [departments, setDepartments] = useState([]);
@@ -107,7 +133,7 @@ export default function Employees() {
     let nextId = '';
     try { nextId = (await api.getNextEmployeeId()).employee_id; } catch { /* server fills it in */ }
     setForm({
-      employee_id: idNumber(nextId) ?? '', _prefixed: true, full_name: '', email: '', phone: '', role: isAdmin ? 'director' : '', date_of_joining: today(),
+      employee_id: idNumber(nextId) ?? '', _prefixed: true, full_name: '', email: '', phone: '', role: '', date_of_joining: today(),
       department: '', designation: '', reporting_manager: '', employment_status: 'ACTIVE',
       emergency_contact_name: '', emergency_contact_phone: '', blood_group: '', skills: '', bio: '',
       work_start: '09:30', work_end: '17:00', _files: [],
@@ -241,7 +267,7 @@ export default function Employees() {
           </div>
           <p className="text-xs text-slate-500 mt-1">
             {isAdmin
-              ? 'You add and edit the Director. The Director then adds the other employees. All details are visible to you.'
+              ? 'You can add and edit employees of every role. Each new employee gets an email to set their own password.'
               : canEdit
               ? 'Add and edit employees. Each new employee gets an email to set their own password.'
               : seesAll ? 'All employee details. Changes are made by the Director.' : 'AgenticX team directory.'}
@@ -250,7 +276,7 @@ export default function Employees() {
         <div className="flex items-center gap-2">
           {canEdit && (
             <button onClick={openAdd} className="px-4 py-2 rounded-xl text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white shadow-md shadow-blue-900/30 flex items-center gap-1.5">
-              <Plus className="w-4 h-4" /> {isAdmin ? 'Add Director' : 'Add Employee'}
+              <Plus className="w-4 h-4" /> Add Employee
             </button>
           )}
           <button onClick={loadOrgData} className="p-2 rounded-xl text-slate-600 bg-slate-100 hover:bg-slate-200 border border-slate-200" title="Refresh">
@@ -325,6 +351,7 @@ export default function Employees() {
                 {canEditEmp(emp) && emp.employment_status === 'ACTIVE' && emp.login_status !== 'Active' && emp.user !== user?.id && (
                   <button onClick={() => showLoginLink(emp)} className="text-amber-600 font-semibold hover:underline flex items-center gap-1" title="Get the set-password link to send by WhatsApp etc."><Link2 className="w-3 h-3" /> Login link</button>
                 )}
+                {canDeleteEmp(emp) && <button onClick={() => deleteEmp(emp)} className="text-rose-600 font-semibold hover:underline flex items-center gap-1" title="Delete this person for good"><Trash2 className="w-3 h-3" /> Delete</button>}
               </div>
             </div>
             {canEditEmp(emp) && emp.employment_status === 'ACTIVE' && emp.login_status === 'Active' && emp.user !== user?.id && (

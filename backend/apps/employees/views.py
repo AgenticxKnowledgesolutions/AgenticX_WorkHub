@@ -1,6 +1,6 @@
 import re
 
-from django.db import transaction
+from django.db import models, transaction
 from django.utils import timezone
 from rest_framework import viewsets, permissions, filters
 from rest_framework.authtoken.models import Token
@@ -19,7 +19,7 @@ from .serializers import DepartmentSerializer, DesignationSerializer, EmployeeSe
 # - Director: adds and edits employees (incl. role, status), resends login emails.
 #   9 Dec 2026 (owner): the Admin adds the Director (the Director gets the login email), and the
 #   Director then adds everyone else. The Director can't add, edit or send login links to Admins.
-# - Admin: sees every employee's full details; adds/edits Director-role employees only.
+# - Admin: sees every employee's full details; adds/edits employees of every role (17 Dec 2026).
 # - Everyone else: basic directory (name, ID, email, department, designation); full details only for themselves.
 # - Employees are never deleted: set status Inactive/Resigned, which blocks their login at once.
 # - Every add/edit emails the employee (welcome + set-password link, or "details updated").
@@ -74,11 +74,11 @@ def is_admin(user):
 
 def can_manage(user, role):
     """May this user add/edit an employee with this login role?
-    Admin -> Directors only; Director -> everyone except Admins."""
+    Admin -> every role except Admin (owner, 17 Dec 2026: only one Admin); Director -> everyone except Admins."""
     if user.is_superuser:
         return True
     if is_admin(user):
-        return role == 'director'
+        return role != 'admin'
     if getattr(user, 'role', None) == 'director':
         return role != 'admin'
     return False
@@ -115,7 +115,7 @@ class DesignationViewSet(viewsets.ModelViewSet):
 class EmployeeViewSet(viewsets.ModelViewSet):
     serializer_class = EmployeeSerializer
     permission_classes = [DirectorWrite]
-    http_method_names = ['get', 'post', 'put', 'patch', 'head', 'options']  # never deleted
+    http_method_names = ['get', 'post', 'put', 'patch', 'delete', 'head', 'options']  # delete: owner, 17 Dec 2026
     filter_backends = [filters.SearchFilter, filters.OrderingFilter]
     search_fields = ['full_name', 'employee_id', 'email']
     ordering_fields = ['full_name', 'employee_id', 'date_of_joining', 'created_at']
@@ -143,8 +143,7 @@ class EmployeeViewSet(viewsets.ModelViewSet):
         if can_manage(user, role):
             return
         if is_admin(user):
-            raise PermissionDenied('The Admin adds and edits Directors only. The Director adds the other employees.'
-                                   if adding else 'The Admin can only edit Directors. Ask the Director to change this employee.')
+            raise PermissionDenied('There is only one Admin. The Admin role cannot be given to anyone else.')
         raise PermissionDenied('Only the Admin can add or change an Admin account.')
 
     def perform_create(self, serializer):
@@ -235,6 +234,102 @@ class EmployeeViewSet(viewsets.ModelViewSet):
             self._mail(lambda: send_login_invite(user, emp, 'email_changed'))
         elif changes and emp.employment_status == 'ACTIVE':
             self._mail(lambda: send_profile_updated(user, emp, changes))
+
+    # ---------- delete (owner, 17 Dec 2026: "add a delete button ... to delete the staffs") ----------
+    @staticmethod
+    def delete_problems(emp):
+        """(blocks, warnings). Delete is only for people without history worth keeping (owner, 17 Dec 2026:
+        "fix all gap"): anyone who has classes (as trainer or substitute) or a finalised salary slip must be
+        set to Resigned instead. Warnings list what changes for other people."""
+        from apps.meetings.models import MeetingActionItem
+        from apps.payroll.models import Payslip
+        from apps.tasks.models import Task
+        from apps.training.models import ClassSchedule
+        blocks, warnings = [], []
+        classes = ClassSchedule.objects.filter(models.Q(trainer=emp) | models.Q(substitute_trainer=emp)).count()
+        if classes:
+            blocks.append(f'{classes} class(es) as trainer or substitute')
+        slips = Payslip.objects.filter(employee=emp, run__status='FINALIZED').count()
+        if slips:
+            blocks.append(f'{slips} finalised salary slip(s)')
+        open_tasks = Task.objects.filter(assignees=emp).exclude(status__in=['COMPLETED', 'CANCELLED']).distinct()
+        alone = [t for t in open_tasks.prefetch_related('assignees') if t.assignees.count() == 1]
+        if alone:
+            warnings.append(f'{len(alone)} open task(s) given only to them will have nobody assigned: '
+                            + ', '.join(t.task_code for t in alone[:5])
+                            + (' …' if len(alone) > 5 else ''))
+        others = open_tasks.count() - len(alone)
+        if others:
+            warnings.append(f'They are taken off {others} open task(s) shared with others.')
+        batches = list(emp.assigned_batches.exclude(status='COMPLETED').values_list('batch_id', flat=True))
+        if batches:
+            warnings.append('They are taken off as trainer of batch(es): ' + ', '.join(batches) + '.')
+        reports = emp.direct_reports.count()
+        if reports:
+            warnings.append(f'{reports} person(s) who report to them will show no manager.')
+        actions = MeetingActionItem.objects.filter(assignee=emp).count()
+        if actions:
+            warnings.append(f'Their {actions} meeting action point(s) are removed.')
+        return blocks, warnings
+
+    @action(detail=True, methods=['get'], url_path='delete-check')
+    def delete_check(self, request, pk=None):
+        emp = self.get_object()
+        if not (is_director(request.user) or is_admin(request.user)):
+            raise PermissionDenied('Only the Director or the Admin can delete an employee.')
+        blocks, warnings = self.delete_problems(emp)
+        return Response({'can_delete': not blocks, 'blocks': blocks, 'warnings': warnings})
+
+    def perform_destroy(self, emp):
+        """Remove a person for good: their login and everything that belongs to them (attendance, leave,
+        daily reports, salary records and draft slips, their documents and files). Refused when they have
+        classes or finalised salary slips (see delete_problems).
+        Director: anyone except Admins; Admin: anyone except themselves. Never yourself, never the only
+        active Director. The person's Employee ID must be sent as ?confirm= ."""
+        user = self.request.user
+        target = emp.user
+        if not (is_director(user) or is_admin(user)):
+            raise PermissionDenied('Only the Director or the Admin can delete an employee.')
+        if target and target.pk == user.pk:
+            raise PermissionDenied('You cannot delete your own account.')
+        if not can_manage(user, target.role if target else 'intern'):
+            raise PermissionDenied('Only the Admin can delete an Admin account.' if is_director(user)
+                                   else 'You cannot delete this account.')
+        if target and target.role == 'admin':
+            raise PermissionDenied('The Admin account cannot be deleted.')
+        if target and target.role == 'director' and target.is_active and emp.employment_status == 'ACTIVE':
+            others = User.objects.filter(role='director', is_active=True, is_active_employee=True).exclude(pk=target.pk)
+            if not others.exists():
+                raise ValidationError({'detail': 'This is the only active Director. Add another Director first.'})
+        blocks, _ = self.delete_problems(emp)
+        if blocks:
+            raise ValidationError({'detail': f'{emp.full_name} has ' + ' and '.join(blocks)
+                                   + '. Set them to Resigned instead, so this history is kept.'})
+        if (self.request.query_params.get('confirm') or '').strip().upper() != (emp.employee_id or '').upper():
+            raise ValidationError({'detail': f'Type the Employee ID ({emp.employee_id}) to confirm.'})
+
+        from apps.audit.recorder import log_event
+        from apps.documents.models import DocumentFile
+        from apps.notifications import signals as nsig
+        from apps.payroll.models import Payslip
+        label = f'{emp.full_name} ({emp.employee_id})'
+        nsig.QUIET = True
+        try:
+            with transaction.atomic():
+                docs = list(DocumentFile.objects.filter(owner_employee=emp))
+                for d in docs:
+                    try:
+                        d.file.storage.delete(d.file.name)
+                    except Exception:
+                        pass
+                DocumentFile.objects.filter(owner_employee=emp).delete()
+                Payslip.objects.filter(employee=emp).delete()            # draft slips only (finalised ones block)
+                emp.delete()
+                if target is not None:
+                    target.delete()
+        finally:
+            nsig.QUIET = False
+        log_event('Employee deleted', 'Employees', '', label, request=self.request)
 
     @action(detail=True, methods=['post'], url_path='send-invite')
     def send_invite(self, request, pk=None):

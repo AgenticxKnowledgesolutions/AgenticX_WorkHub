@@ -64,7 +64,7 @@ class BackupListView(_AdminOnly):
 
 class BackupDownloadView(_AdminOnly):
     def get(self, request, name):
-        if not re.fullmatch(r'workhub_\d{4}-\d{2}-\d{2}\.json\.gz\.enc', name):
+        if not re.fullmatch(r'workhub_\d{4}-\d{2}-\d{2}(_cleanup_\d{6})?\.json\.gz\.enc', name):
             raise NotFound()
         storage = server_jobs._storage()
         path = f'{server_jobs.BACKUP_DIR}/{name}'

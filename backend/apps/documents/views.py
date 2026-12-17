@@ -119,8 +119,8 @@ class DocumentFileViewSet(viewsets.ModelViewSet):
                     raise ValidationError({'owner_employee': 'Choose the employee this document belongs to.'})
                 if owner.user_id and owner.user.role == 'admin':
                     raise PermissionDenied("The Admin keeps their own documents.")
-            elif user.role == 'admin' and owner and owner.user_id and owner.user.role == 'director':
-                pass  # the Admin adds the Director (9 Dec 2026), incl. their degree/experience files
+            elif user.role == 'admin' and owner:
+                pass  # the Admin adds employees of every role (17 Dec 2026), incl. their degree/experience files
             else:
                 if me is None:
                     raise ValidationError({'detail': 'Your login is not linked to an employee profile.'})

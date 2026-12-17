@@ -4,6 +4,7 @@ import { useAuth } from '../context/AuthContext';
 import { ShieldAlert, RefreshCw, ChevronDown, ChevronRight, Lock, DatabaseBackup, Download } from 'lucide-react';
 import Modal from '../components/Modal';
 import { ui } from '../components/DialogProvider';
+import { ampm } from '../utils/dates';
 
 // Audit log (requirement 4.13): Admin only (owner, 9 Dec 2026), read only.
 // Shows who did what, to which record and when. Opening an entry shows only the details that
@@ -246,7 +247,7 @@ function BackupsButton() {
                 {data.backups.map((b) => (
                   <div key={b.name} className="flex items-center justify-between gap-3 px-3 py-2">
                     <div>
-                      <div className="text-xs font-semibold text-slate-900">{b.date}</div>
+                      <div className="text-xs font-semibold text-slate-900">{b.date}{/_cleanup_(\d\d)(\d\d)/.test(b.name) && <span className="ml-1.5 font-normal text-amber-700">· before data clean-up at {ampm(b.name.match(/_cleanup_(\d\d)(\d\d)/).slice(1).join(':'))}</span>}</div>
                       <div className="text-[11px] text-slate-400">{size(b.size)}</div>
                     </div>
                     <button onClick={() => api.downloadBackup(b.name).catch((e) => ui.toast.error(e.message))}

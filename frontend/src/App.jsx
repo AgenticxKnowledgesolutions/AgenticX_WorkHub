@@ -18,6 +18,7 @@ import Documents from './pages/Documents';
 import Reports from './pages/Reports';
 import Employees from './pages/Employees';
 import AuditLog from './pages/AuditLog';
+import DataCleanup from './pages/DataCleanup';
 import Payroll from './pages/Payroll';
 import Login from './pages/Login';
 import Landing from './pages/Landing';
@@ -67,6 +68,7 @@ function AppLayout() {
             <Route path="/reports" element={<Reports />} />
             <Route path="/employees" element={<Employees />} />
             <Route path="/audit" element={<AuditLog />} />
+            <Route path="/cleanup" element={<DataCleanup />} />
             <Route path="/payroll" element={<Payroll />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>

@@ -82,12 +82,12 @@ class DocumentRulesTest(TestCase):
         self.assertEqual(r.json()['owner_employee'], self.emps['intern'].id)
         r = self.upload('director', kind='EMPLOYEE', title='Trainer ID', doc_type='ID_PROOF', owner_employee=self.emps['trainer'].id)
         self.assertEqual(r.status_code, 201)
-        # Admin views employee documents but doesn't upload them for others (owner decision)
-        self.assertEqual(self.upload('admin', kind='EMPLOYEE', title='x', owner_employee=self.emps['trainer'].id).status_code, 403)
+        # 17 Dec 2026: the Admin adds employees of every role, so may upload their files too
+        self.assertEqual(self.upload('admin', kind='EMPLOYEE', title='x', owner_employee=self.emps['trainer'].id).status_code, 201)
         self.assertEqual(self.titles('intern'), {'My degree'})
-        self.assertEqual(self.titles('trainer'), {'Trainer ID'})
+        self.assertEqual(self.titles('trainer'), {'Trainer ID', 'x'})
         self.assertEqual(self.titles('manager'), set())
-        self.assertEqual(self.titles('admin', '?kind=EMPLOYEE'), {'My degree', 'Trainer ID'})
+        self.assertEqual(self.titles('admin', '?kind=EMPLOYEE'), {'My degree', 'Trainer ID', 'x'})
 
     def test_download_checked_and_audited(self):
         doc_id = self.upload('director', title='Secret', access_role='ADMIN').json()['id']

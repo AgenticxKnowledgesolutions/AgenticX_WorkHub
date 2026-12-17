@@ -102,6 +102,11 @@ export const api = {
     const res = await fetch(`${API_BASE}/training/courses/${id}/`, { method: 'DELETE', headers: getAuthHeader() });
     if (!res.ok) { const d = await res.json().catch(() => ({})); throw new Error((Array.isArray(d.detail) ? d.detail.join(' ') : d.detail) || 'Could not delete the course.'); }
   },
+  employeeDeleteCheck: (id) => request(`/org/employees/${id}/delete-check/`),
+  deleteEmployee: async (id, confirmId) => {
+    const res = await fetch(`${API_BASE}/org/employees/${id}/?confirm=${encodeURIComponent(confirmId)}`, { method: 'DELETE', headers: getAuthHeader() });
+    if (!res.ok) { const d = await res.json().catch(() => ({})); throw new Error((Array.isArray(d.detail) ? d.detail.join(' ') : d.detail) || 'Could not delete the employee.'); }
+  },
   deleteBatch: async (id, confirmId) => {
     const res = await fetch(`${API_BASE}/training/batches/${id}/?confirm=${encodeURIComponent(confirmId)}`, { method: 'DELETE', headers: getAuthHeader() });
     if (!res.ok) { const d = await res.json().catch(() => ({})); throw new Error((Array.isArray(d.detail) ? d.detail.join(' ') : d.detail) || 'Could not delete the batch.'); }
@@ -259,6 +264,10 @@ export const api = {
   },
 
   // Nightly backups (Admin, hosting 10 Dec 2026)
+  // Admin: test data clean-up (9 Dec 2026, brought back 17 Dec 2026)
+  getCleanup: () => request('/admin-tools/cleanup/'),
+  cleanupCategories: (categories) => request('/admin-tools/cleanup/', { method: 'POST', body: JSON.stringify({ categories, confirm: 'DELETE' }) }),
+  cleanupPerson: (employee) => request('/admin-tools/cleanup/person/', { method: 'POST', body: JSON.stringify({ employee, confirm: 'DELETE' }) }),
   getBackups: () => request('/admin-tools/backups/'),
   makeBackup: () => request('/admin-tools/backups/', { method: 'POST' }),
   downloadBackup: async (name) => {

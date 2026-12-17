@@ -19,7 +19,8 @@ import {
   BookOpen,
   Briefcase,
   ChevronDown,
-  Wallet
+  Wallet,
+  Trash2
 } from 'lucide-react';
 
 export default function Sidebar({ open = false, onClose = () => {} }) {
@@ -82,7 +83,7 @@ export default function Sidebar({ open = false, onClose = () => {} }) {
       { to: '/reports', label: 'Reports', icon: FileSpreadsheet },
       { to: '/employees', label: 'People', icon: Building2 },
       // Audit Log: Admin only (owner, 9 Dec 2026).
-      ...(role === 'admin' ? [{ to: '/audit', label: 'Audit Log', icon: ShieldAlert }] : []),
+      ...(role === 'admin' ? [{ to: '/audit', label: 'Audit Log', icon: ShieldAlert }, { to: '/cleanup', label: 'Data clean-up', icon: Trash2 }] : []),
     ];
   };
 
