@@ -28,7 +28,7 @@ class CleanupView(views.APIView):
 
     def get(self, request):
         from apps.employees.models import Employee
-        people = [{'id': e.id, 'name': e.full_name, 'employee_id': e.employee_id, 'role': e.user.get_role_display() if e.user else '',
+        people = [{'id': e.id, 'name': e.full_name, 'employee_id': e.employee_id, 'role': e.user.role_name() if e.user else '',
                    'email': e.email}
                   for e in Employee.objects.select_related('user').exclude(user=request.user).order_by('full_name')]
         return Response({
@@ -51,6 +51,8 @@ class CleanupView(views.APIView):
         log_event('Test data cleared', 'Accounts', '', ', '.join(cleanup.CATEGORIES[k][0] for k in keys),
                   details=f'Backup: {backup}' if backup else '', request=request)
         detail = 'Deleted.'
+        if done.pop('reports_from_today', False):
+            detail += ' Daily reports now count from today: earlier days never show as missing.'
         if done.pop('lop_paused', False):
             detail += (' The "No check-in = Loss of Pay" rule is now paused: set its start date again on the'
                        ' Attendance page when real use starts.')

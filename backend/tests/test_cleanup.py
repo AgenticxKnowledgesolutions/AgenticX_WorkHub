@@ -91,6 +91,15 @@ class CleanupTest(TestCase):
         self.assertNotIn('lop_paused', r.json()['done'])
         self.assertFalse(AppSetting.objects.filter(key='lop_start_date').exists())
 
+    def test_clearing_daily_reports_sets_start_day(self, _b):
+        from apps.attendance.models import AppSetting
+        from django.utils import timezone
+        r = self.client.post('/api/v1/admin-tools/cleanup/', {'categories': ['daily_reports'], 'confirm': 'DELETE'},
+                             content_type='application/json', **self.h('admin'))
+        self.assertEqual(r.status_code, 200)
+        self.assertIn('count from today', r.json()['detail'])
+        self.assertEqual(AppSetting.objects.get(key='reports_start_date').value, timezone.localdate().isoformat())
+
 
 class CleanupServerBackupTest(TestCase):
     """17 Dec 2026: on the server every clean-up saves its own backup (date + time), never today's nightly name."""

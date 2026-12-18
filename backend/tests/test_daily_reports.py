@@ -4,7 +4,7 @@
 - Others submit their own report for today, edit it the same day until reviewed, see only their own.
 - Must submit: active non-Director/Admin employees, not on Sunday, not on approved leave.
 """
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from unittest import mock
 
 from django.test import TestCase, Client
@@ -27,6 +27,8 @@ class DailyReportRulesTest(TestCase):
             u = User.objects.create_user(username=role, email=f'{role}@agenticx.co.in', password=PASSWORD, role=role)
             self.emps[role] = Employee.objects.create(employee_id=f'AKSKL0200{i}', user=u, full_name=role.title(),
                                                       email=u.email, date_of_joining=date(2024, 1, 1), department=dept)
+        # added to WorkHub long ago, so past days count (18 Dec 2026 rule: missing only from the day added)
+        Employee.objects.update(created_at=timezone.make_aware(datetime(2024, 1, 1, 9, 0)))
         self._tokens = {}
 
     def auth(self, role):
@@ -151,3 +153,30 @@ class DailyReportRulesTest(TestCase):
         text = self.client.get('/api/v1/analytics/export/daily-reports/', **self.auth('trainer')).content.decode()
         self.assertIn('Finished module 3', text)
         self.assertNotIn('Intern work', text)
+
+
+    def test_missing_only_from_the_day_added_to_workhub(self):
+        """Owner, 18 Dec 2026: an old joining date must not make days before they were added count as missing
+        (past reports can't be added)."""
+        monday, next_monday = date(2026, 11, 23), date(2026, 11, 30)
+        Employee.objects.filter(pk=self.emps['manager'].pk).update(created_at=timezone.make_aware(datetime(2026, 11, 25, 10, 0)))
+        r = self.client.get(f'/api/v1/daily-work/reports/missing/?date={monday}', **self.auth('admin')).json()
+        self.assertNotIn('Manager', {e['full_name'] for e in r['missing_employees']})
+        r = self.client.get(f'/api/v1/daily-work/reports/missing/?date={next_monday}', **self.auth('admin')).json()
+        self.assertIn('Manager', {e['full_name'] for e in r['missing_employees']})
+
+
+    def test_reports_start_date_and_people_who_left(self):
+        """18 Dec 2026 gap fixes: (1) clearing test reports sets a start day, earlier days never missing;
+        (2) someone who left later still shows for the past days they missed."""
+        from apps.attendance.models import AppSetting
+        monday = date(2026, 11, 23)
+        rec = self.emps['receptionist']
+        Employee.objects.filter(pk=rec.pk).update(employment_status='RESIGNED', last_working_day=date(2026, 11, 27))
+        User.objects.filter(pk=rec.user_id).update(is_active=False)
+        names = lambda d: {e['full_name'] for e in self.client.get(f'/api/v1/daily-work/reports/missing/?date={d}', **self.auth('admin')).json()['missing_employees']}
+        self.assertIn('Receptionist', names(monday))                 # still working then
+        self.assertNotIn('Receptionist', names(date(2026, 11, 30)))  # after the last working day
+        AppSetting.objects.create(key='reports_start_date', value='2026-11-25')
+        self.assertEqual(names(monday), set())
+        self.assertIn('Manager', names(date(2026, 11, 25)))

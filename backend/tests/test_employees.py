@@ -333,3 +333,71 @@ class EmployeeRulesTest(TestCase):
         chk = self.client.get(f'{iurl}delete-check/', **self.auth('admin')).json()
         self.assertFalse(chk['can_delete'])
         self.assertIn('salary slip', chk['blocks'][0])
+
+    def test_custom_roles(self):
+        """Owner, 18 Dec 2026 (option A): Director/Admin add a role name that works like a built-in role."""
+        url = '/api/v1/org/custom-roles/'
+        self.assertEqual(self.client.post(url, {'name': 'Accountant', 'base_role': 'receptionist'}, content_type='application/json', **self.auth('intern')).status_code, 403)
+        r = self.client.post(url, {'name': 'Accountant', 'base_role': 'receptionist'}, content_type='application/json', **self.auth('director'))
+        self.assertEqual(r.status_code, 201, r.content)
+        cr = r.json()['id']
+        self.assertEqual(self.client.post(url, {'name': 'accountant', 'base_role': 'trainer'}, content_type='application/json', **self.auth('admin')).status_code, 400)
+        self.assertEqual(self.client.post(url, {'name': 'Trainer', 'base_role': 'trainer'}, content_type='application/json', **self.auth('admin')).status_code, 400)
+        self.assertEqual(self.client.post(url, {'name': 'Boss', 'base_role': 'director'}, content_type='application/json', **self.auth('admin')).status_code, 400)
+        # Add an employee with it: the login gets the base role, the card shows the new name
+        r = self.new_emp('director', role='receptionist', custom_role=cr, email='acc@example.com')
+        self.assertEqual(r.status_code, 201, r.content)
+        self.assertEqual(User.objects.get(email='acc@example.com').role, 'receptionist')
+        self.assertEqual(r.json()['role_label'], 'Accountant')
+        emp_url = f"/api/v1/org/employees/{r.json()['id']}/"
+        # "Works like" changed -> the login follows
+        self.assertEqual(self.client.patch(f'{url}{cr}/', {'base_role': 'manager'}, content_type='application/json', **self.auth('admin')).status_code, 200)
+        self.assertEqual(User.objects.get(email='acc@example.com').role, 'manager')
+        # Back to a built-in role
+        r = self.client.patch(emp_url, {'role': 'trainer', 'custom_role': None}, content_type='application/json', **self.auth('director'))
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(r.json()['role_label'], 'Trainer')
+        self.assertEqual(User.objects.get(email='acc@example.com').role, 'trainer')
+        # A custom role on the trainer record: the custom role's base wins over a stale role value
+        r = self.client.patch(emp_url, {'role': 'trainer', 'custom_role': cr}, content_type='application/json', **self.auth('director'))
+        self.assertEqual(User.objects.get(email='acc@example.com').role, 'manager')
+        self.assertEqual(r.json()['role_label'], 'Accountant')
+
+    def test_custom_role_name_shown_everywhere(self):
+        """18 Dec 2026 gap fix: the added role's name in the welcome email, the update note, /auth/me,
+        the missing reports list; and it can be renamed or hidden."""
+        cr = self.client.post('/api/v1/org/custom-roles/', {'name': 'Accountant', 'base_role': 'receptionist'},
+                              content_type='application/json', **self.auth('director')).json()['id']
+        mail.outbox.clear()
+        r = self.new_emp('director', role='receptionist', custom_role=cr, email='acc@example.com', date_of_joining='2024-01-01')
+        self.assertEqual(r.status_code, 201, r.content)
+        self.assertIn('Accountant', mail.outbox[-1].body)
+        u = User.objects.get(email='acc@example.com')
+        self.assertEqual(u.role_name(), 'Accountant')
+        # rename + hide
+        self.assertEqual(self.client.patch(f'/api/v1/org/custom-roles/{cr}/', {'name': 'Accounts Executive', 'is_active': False},
+                                           content_type='application/json', **self.auth('admin')).status_code, 200)
+        u.refresh_from_db()
+        self.assertEqual(User.objects.get(pk=u.pk).role_name(), 'Accounts Executive')
+        # the change note names the new role when switching to a built-in one
+        mail.outbox.clear()
+        emp_url = f"/api/v1/org/employees/{r.json()['id']}/"
+        self.client.patch(emp_url, {'role': 'receptionist', 'custom_role': None}, content_type='application/json', **self.auth('director'))
+        self.assertIn('Role: Receptionist', mail.outbox[-1].body)
+
+    def test_custom_role_changes_are_audited(self):
+        """18 Dec 2026 gap fix: added roles and the access changes they cause are in the Audit Log;
+        /auth/me gives the current role so the menu can refresh."""
+        from apps.audit.models import AuditLog
+        cr = self.client.post('/api/v1/org/custom-roles/', {'name': 'Accountant', 'base_role': 'receptionist'},
+                              content_type='application/json', **self.auth('director')).json()['id']
+        self.assertTrue(AuditLog.objects.filter(module='Employees', target_id=str(cr), action__icontains='created').exists())
+        self.new_emp('director', role='receptionist', custom_role=cr, email='acc@example.com')
+        u = User.objects.get(email='acc@example.com')
+        AuditLog.objects.all().delete()
+        self.client.patch(f'/api/v1/org/custom-roles/{cr}/', {'base_role': 'trainer'}, content_type='application/json', **self.auth('admin'))
+        self.assertTrue(AuditLog.objects.filter(target_id=str(cr), action__icontains='updated').exists())
+        user_entry = AuditLog.objects.filter(target_id=str(u.pk), changes__has_key='role').first() \
+            or next((e for e in AuditLog.objects.filter(target_id=str(u.pk)) if 'role' in (e.changes or {})), None)
+        self.assertIsNotNone(user_entry)
+        self.assertEqual(self.client.get('/api/v1/auth/me/', **self.auth('director')).json()['role_label'], 'Director')

@@ -16,6 +16,7 @@ TRACKED = [
     ('employees.Employee', 'Employees', set()),
     ('employees.Department', 'Employees', set()),
     ('employees.Designation', 'Employees', set()),
+    ('employees.CustomRole', 'Employees', set()),   # added roles (18 Dec 2026)
     ('tasks.Task', 'Tasks', set()),
     ('attendance.AttendanceRecord', 'Attendance', set()),
     ('attendance.OfficeLocation', 'Attendance', set()),

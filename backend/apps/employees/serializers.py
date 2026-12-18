@@ -3,7 +3,7 @@ import re
 from rest_framework import serializers
 
 from apps.accounts.models import User
-from .models import Department, Designation, Employee
+from .models import CustomRole, Department, Designation, Employee
 
 # Visible only to Director/Admin (requirement 4.2.6). Everyone else gets a basic directory entry.
 SENSITIVE_FIELDS = ('phone', 'emergency_contact_name', 'emergency_contact_phone', 'blood_group', 'date_of_joining', 'bio', 'skills', 'reporting_manager',
@@ -73,6 +73,28 @@ class DesignationSerializer(serializers.ModelSerializer):
         return super().create(data)
 
 
+class CustomRoleSerializer(serializers.ModelSerializer):
+    base_role_label = serializers.CharField(source='get_base_role_display', read_only=True)
+
+    class Meta:
+        model = CustomRole
+        fields = ['id', 'name', 'base_role', 'base_role_label', 'is_active', 'created_at']
+        read_only_fields = ['created_at']
+
+    def validate_name(self, v):
+        v = ' '.join((v or '').split())
+        if len(v) < 2:
+            raise serializers.ValidationError('Please enter the role name.')
+        if v.lower() in {str(label).lower() for _code, label in User.ROLE_CHOICES} | {c for c, _l in User.ROLE_CHOICES}:
+            raise serializers.ValidationError('This is already a built-in role. Choose it from the list.')
+        qs = CustomRole.objects.filter(name__iexact=v)
+        if self.instance:
+            qs = qs.exclude(pk=self.instance.pk)
+        if qs.exists():
+            raise serializers.ValidationError('This role already exists. Choose it from the list.')
+        return v
+
+
 class EmployeeSerializer(serializers.ModelSerializer):
     department_name = serializers.CharField(source='department.name', read_only=True)
     designation_title = serializers.CharField(source='designation.title', read_only=True)
@@ -90,7 +112,7 @@ class EmployeeSerializer(serializers.ModelSerializer):
         read_only_fields = ['user', 'created_at', 'updated_at']
 
     def get_role_label(self, obj):
-        return ROLE_LABELS.get(obj.user.role, '') if obj.user else ''
+        return obj.user.role_name() if obj.user else ''   # an added role's name (18 Dec 2026) or the built-in label
 
     def get_login_status(self, obj):
         u = obj.user

@@ -45,17 +45,38 @@ def can_review(user, report):
     return is_director(user) and owner_role not in ('director', 'admin')
 
 
+REPORTS_START_KEY = 'reports_start_date'
+
+
 def required_employees(day):
     """Employees who must submit a report on `day`."""
     from apps.attendance.holidays import is_working_day
     if not is_working_day(day):  # Sunday / holiday = off
         return Employee.objects.none()
+    # 18 Dec 2026: nothing before the "reports start" day counts (set when test reports are cleared).
+    from apps.attendance.models import AppSetting
+    from datetime import date as _date
+    raw = AppSetting.objects.filter(key=REPORTS_START_KEY).values_list('value', flat=True).first()
+    try:
+        if raw and day < _date.fromisoformat(raw):
+            return Employee.objects.none()
+    except ValueError:
+        pass
+    from django.db.models import Q
+    # Active now, or (for past days) still working then: people who left later still count for
+    # the days they missed (their last working day decides).
+    who = Q(employment_status='ACTIVE', user__is_active=True)
+    if day < timezone.localdate():
+        who |= Q(last_working_day__gte=day)
     from apps.leave.models import LeaveRequest
     on_leave = LeaveRequest.objects.filter(status='APPROVED', start_date__lte=day, end_date__gte=day, half_day='') \
         .values_list('employee_id', flat=True)
     return (Employee.objects.select_related('department', 'designation', 'user')
-            .filter(employment_status='ACTIVE', user__isnull=False, user__is_active=True,
-                    date_of_joining__lte=day)
+            .filter(who, user__isnull=False,
+                    date_of_joining__lte=day,
+                    # Owner, 18 Dec 2026: only from the day they were added to WorkHub; days before that
+                    # can't be reported (past reports can't be added), so they never count as missing.
+                    created_at__date__lte=day)
             .exclude(user__role__in=EXEMPT_ROLES)
             .exclude(id__in=on_leave)
             .order_by('full_name'))
@@ -95,6 +116,9 @@ def today_context(me, today):
     start = today.replace(day=1)
     if me.date_of_joining and me.date_of_joining > start:
         start = me.date_of_joining
+    added = timezone.localtime(me.created_at).date() if me.created_at else None
+    if added and added > start:
+        start = added
     submitted_days = set(DailyReport.objects.filter(employee=me, report_date__gte=start, report_date__lte=today)
                          .values_list('report_date', flat=True))
     required_days, missed = 0, []
@@ -226,7 +250,7 @@ class DailyReportViewSet(viewsets.ModelViewSet):
             'missing_employees': [
                 {
                     'id': e.id, 'employee_id': e.employee_id, 'full_name': e.full_name,
-                    'role': e.user.get_role_display() if e.user else '',
+                    'role': e.user.role_name() if e.user else '',
                     'department': e.department.name if e.department else None,
                     'designation': e.designation.title if e.designation else None,
                 }

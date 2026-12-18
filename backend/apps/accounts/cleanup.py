@@ -153,6 +153,14 @@ def clear_categories(keys):
                     if label == 'documents.DocumentFile':
                         _delete_files(list(m.objects.all()))
                     total = m.objects.all().delete()[0] or total
+                if key == 'daily_reports':
+                    # 18 Dec 2026: days before today never count as "missing" for the people kept.
+                    from django.utils import timezone
+                    AppSetting = _model('attendance.AppSetting')
+                    if AppSetting is not None:
+                        AppSetting.objects.update_or_create(key='reports_start_date',
+                                                            defaults={'value': timezone.localdate().isoformat()})
+                        done['reports_from_today'] = True
                 if key in ('attendance', 'leave'):
                     # 17 Dec 2026: otherwise the timed job would mark the remaining staff as "no check-in"
                     # Loss of Pay for the cleared days. The Admin sets the real start date again.

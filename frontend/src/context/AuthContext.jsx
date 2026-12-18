@@ -3,6 +3,15 @@ import { endSession } from '../services/api';
 
 const AuthContext = createContext(null);
 
+// The signed-in person as the pages use it (built from the login reply or /auth/me).
+const toUserData = (u) => ({
+  ...u,
+  name: `${u.first_name || ''} ${u.last_name || ''}`.trim() || u.email,
+  employee_id: u.employee_profile?.employee_id || '',
+  designation: u.employee_profile?.designation || '',
+  department: u.employee_profile?.department || '',
+});
+
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(() => {
     const saved = localStorage.getItem('agenticx_user');
@@ -19,11 +28,21 @@ export function AuthProvider({ children }) {
     const saved = localStorage.getItem('agenticx_token');
     if (!saved) return;
     fetch('/api/v1/auth/me/', { headers: { Authorization: `Token ${saved}` } })
-      .then((res) => {
+      .then(async (res) => {
         if (res.status === 401 || res.status === 403) {
           setUser(null);
           setToken(null);
           endSession('Your session has ended. Please log in again.');
+          return;
+        }
+        // 18 Dec 2026: refresh the saved details, so a role change shows in the menu at once.
+        if (res.ok) {
+          const me = await res.json().catch(() => null);
+          if (me && me.id) {
+            const fresh = toUserData(me);
+            setUser(fresh);
+            localStorage.setItem('agenticx_user', JSON.stringify(fresh));
+          }
         }
       })
       .catch(() => { /* server unreachable: keep the session */ });
@@ -42,13 +61,7 @@ export function AuthProvider({ children }) {
     }
 
     const data = await resp.json();
-    const userData = {
-      ...data.user,
-      name: `${data.user.first_name || ''} ${data.user.last_name || ''}`.trim() || data.user.email,
-      employee_id: data.user.employee_profile?.employee_id || '',
-      designation: data.user.employee_profile?.designation || '',
-      department: data.user.employee_profile?.department || '',
-    };
+    const userData = toUserData(data.user);
 
     setUser(userData);
     setToken(data.token);

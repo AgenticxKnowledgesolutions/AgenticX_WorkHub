@@ -81,6 +81,9 @@ export default function Employees() {
   const [employees, setEmployees] = useState([]);
   const [departments, setDepartments] = useState([]);
   const [designations, setDesignations] = useState([]);
+  const [customRoles, setCustomRoles] = useState([]);   // 18 Dec 2026: roles added on the form
+  const [newRole, setNewRole] = useState(null);         // { name, base_role } while adding one
+  const [rolesOpen, setRolesOpen] = useState(false);    // "Manage roles" window
   const [search, setSearch] = useState('');
   const [selectedDept, setSelectedDept] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState('ACTIVE');
@@ -112,15 +115,18 @@ export default function Employees() {
   };
 
   useEffect(() => { loadOrgData(); }, []);
+  useEffect(() => { if (!form) setNewRole(null); }, [form]);
 
   const loadOrgData = async () => {
     try {
       setLoading(true);
-      const [empRes, deptRes, desRes] = await Promise.all([
+      const [empRes, deptRes, desRes, crRes] = await Promise.all([
         api.getEmployees().catch(() => ({ results: [] })),
         api.getDepartments().catch(() => ({ results: [] })),
         api.getDesignations().catch(() => ({ results: [] })),
+        seesAll ? api.getCustomRoles().catch(() => ({ results: [] })) : Promise.resolve({ results: [] }),
       ]);
+      setCustomRoles(listOf(crRes));
       setEmployees(listOf(empRes));
       setDepartments(listOf(deptRes));
       setDesignations(listOf(desRes));
@@ -142,7 +148,7 @@ export default function Employees() {
 
   const openEdit = (emp) => setForm({
     id: emp.id, employee_id: idNumber(emp.employee_id) ?? emp.employee_id, _prefixed: idNumber(emp.employee_id) !== null, full_name: emp.full_name, email: emp.email, phone: emp.phone || '',
-    role: emp.user_role || '', date_of_joining: emp.date_of_joining, department: emp.department || '',
+    role: emp.custom_role && customRoles.some((c) => c.id === emp.custom_role && c.base_role === emp.user_role) ? `c${emp.custom_role}` : (emp.user_role || ''), date_of_joining: emp.date_of_joining, department: emp.department || '',
     designation: emp.designation || '', reporting_manager: emp.reporting_manager || '',
     employment_status: emp.employment_status, last_working_day: emp.last_working_day || '', emergency_contact_name: emp.emergency_contact_name || '', emergency_contact_phone: emp.emergency_contact_phone || '', blood_group: emp.blood_group || '', work_start: (emp.work_start || '09:30').slice(0, 5), work_end: (emp.work_end || '17:00').slice(0, 5), _files: [],
     skills: emp.skills || '', bio: emp.bio || '', _originalEmail: emp.email, _originalRole: emp.user_role || '', _originalStatus: emp.employment_status,
@@ -166,8 +172,11 @@ export default function Employees() {
       });
       if (!ok) return;
     }
+    // A role added on the form ("c<id>") works like its base role.
+    const cr = /^c\d+$/.test(f.role || '') ? customRoles.find((c) => `c${c.id}` === f.role) : null;
     const data = {
       ...f,
+      role: cr ? cr.base_role : f.role, custom_role: cr ? cr.id : null,
       department: f.department || null, designation: f.designation || null,
       reporting_manager: f.reporting_manager || null,
       last_working_day: f.last_working_day || null,
@@ -191,6 +200,21 @@ export default function Employees() {
       ui.toast.error(err.message);
     } finally {
       setSaving(false);
+    }
+  };
+
+  // "+ Add new role…" (owner, 18 Dec 2026): a name + which existing role it works like.
+  const addRole = async () => {
+    const name = (newRole?.name || '').trim();
+    if (!name || !newRole?.base_role) { ui.toast.error('Type the role name and choose what it works like.'); return; }
+    try {
+      const r = await api.createCustomRole({ name, base_role: newRole.base_role });
+      setCustomRoles((list) => [...list, r].sort((a, b) => a.name.localeCompare(b.name)));
+      setForm((f) => ({ ...f, role: `c${r.id}` }));
+      setNewRole(null);
+      ui.toast.success(`Role "${r.name}" added. It works like ${r.base_role_label}.`);
+    } catch (err) {
+      ui.toast.error(err.message);
     }
   };
 
@@ -274,6 +298,11 @@ export default function Employees() {
           </p>
         </div>
         <div className="flex items-center gap-2">
+          {canEdit && customRoles.length > 0 && (
+            <button onClick={() => setRolesOpen(true)} className="px-3 py-2 rounded-xl text-xs font-semibold text-slate-700 bg-white hover:bg-slate-50 border border-slate-200" title="Rename, change or hide the roles you added">
+              Manage roles
+            </button>
+          )}
           {canEdit && (
             <button onClick={openAdd} className="px-4 py-2 rounded-xl text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white shadow-md shadow-blue-900/30 flex items-center gap-1.5">
               <Plus className="w-4 h-4" /> Add Employee
@@ -391,6 +420,13 @@ export default function Employees() {
       </Modal>
 
       {/* Add / Edit (Director) */}
+      <Modal isOpen={rolesOpen} onClose={() => setRolesOpen(false)} title="Manage added roles" maxWidth="max-w-2xl">
+        {rolesOpen && (
+          <ManageRoles roles={customRoles} employees={employees}
+            onSaved={(r) => { setCustomRoles((list) => list.map((c) => (c.id === r.id ? r : c)).sort((a, b) => a.name.localeCompare(b.name))); loadOrgData(); }} />
+        )}
+      </Modal>
+
       <Modal isOpen={!!form} onClose={() => setForm(null)} title={form?.id ? `Edit ${form.full_name}` : 'Add Employee'} maxWidth="max-w-3xl">
         {form && (
           <form onSubmit={save} className="space-y-4">
@@ -417,10 +453,32 @@ export default function Employees() {
               <div className="sm:col-span-2"><label className={label}>Login Email *</label><input required type="email" className={input} value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} placeholder="name@example.com" /></div>
               <div><label className={label}>Phone</label><input className={input} value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} placeholder="+91 94960 00000" /></div>
               <div><label className={label}>Role *</label>
-                <select required className={input} value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })} disabled={form.id && form.email === user?.email}>
+                <select required className={input} value={form.role} disabled={form.id && form.email === user?.email}
+                  onChange={(e) => (e.target.value === '__new' ? setNewRole({ name: '', base_role: '' }) : setForm({ ...form, role: e.target.value }))}>
                   <option value="">Select…</option>
                   {roleChoices(form).map((r) => <option key={r.id} value={r.id}>{r.label}</option>)}
+                  {!(form.id && form.email === user?.email) && customRoles.filter((c) => c.is_active || form.role === `c${c.id}`).length > 0 && (
+                    <optgroup label="Added roles">
+                      {customRoles.filter((c) => c.is_active || form.role === `c${c.id}`).map((c) => <option key={c.id} value={`c${c.id}`}>{c.name} (works like {c.base_role_label})</option>)}
+                    </optgroup>
+                  )}
+                  {!(form.id && form.email === user?.email) && <option value="__new">+ Add new role…</option>}
                 </select>
+                {newRole && (
+                  <div className="mt-2 p-2.5 rounded-lg border border-blue-200 bg-blue-50 space-y-2">
+                    <p className="text-[11px] text-slate-600">The new role gets the same access as the role it works like.</p>
+                    <input autoFocus className={input} placeholder="Role name, e.g. Accountant" value={newRole.name}
+                      onChange={(e) => setNewRole({ ...newRole, name: e.target.value })} />
+                    <select className={input} value={newRole.base_role} onChange={(e) => setNewRole({ ...newRole, base_role: e.target.value })}>
+                      <option value="">Works like…</option>
+                      {ROLES.filter((r) => ['manager', 'trainer', 'receptionist'].includes(r.id)).map((r) => <option key={r.id} value={r.id}>{r.label}</option>)}
+                    </select>
+                    <div className="flex justify-end gap-2">
+                      <button type="button" onClick={() => setNewRole(null)} className="px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-600 bg-white border border-slate-200">Cancel</button>
+                      <button type="button" onClick={addRole} className="px-3 py-1.5 rounded-lg text-xs font-bold text-white bg-blue-600 hover:bg-blue-700">Add role</button>
+                    </div>
+                  </div>
+                )}
               </div>
               <div><label className={label}>Joining Date *</label><input required type="date" className={input} value={form.date_of_joining} onChange={(e) => setForm({ ...form, date_of_joining: e.target.value })} /></div>
               <div><label className={label}>Status</label>
@@ -708,6 +766,69 @@ function QualificationDocs({ employeeId, compact = false }) {
           ))}
         </ul>
       )}
+    </div>
+  );
+}
+
+// "Manage roles" (owner, 18 Dec 2026): rename an added role, change what it works like, or hide it.
+const BASE_ROLES = [['manager', 'Manager / Team Lead'], ['trainer', 'Trainer'], ['receptionist', 'Receptionist']];
+
+function ManageRoles({ roles, employees, onSaved }) {
+  return (
+    <div className="space-y-3">
+      <p className="text-[11px] text-slate-500">Each added role gives people the same access as the role it works like. Hidden roles are not offered for new people; people who have one keep it.</p>
+      {roles.map((r) => <RoleRow key={r.id} role={r} holders={employees.filter((e) => e.custom_role === r.id && e.employment_status === 'ACTIVE').length} onSaved={onSaved} />)}
+    </div>
+  );
+}
+
+function RoleRow({ role, holders, onSaved }) {
+  const [name, setName] = useState(role.name);
+  const [base, setBase] = useState(role.base_role);
+  const [busy, setBusy] = useState(false);
+  const changed = name.trim() !== role.name || base !== role.base_role;
+  const save = async (extra = {}) => {
+    const body = { ...extra };
+    if (!('is_active' in extra)) {
+      if (!name.trim()) { ui.toast.error('Type the role name.'); return; }
+      if (name.trim() !== role.name) body.name = name.trim();
+      if (base !== role.base_role) {
+        const label = BASE_ROLES.find(([id]) => id === base)?.[1];
+        const ok = await ui.confirm({
+          title: `Change "${role.name}" to work like ${label}?`,
+          message: `${holders} active person(s) with this role will get the access of ${label} at once (menus and what they can do).`,
+          confirmText: 'Yes, change it',
+        });
+        if (!ok) return;
+        body.base_role = base;
+      }
+    }
+    setBusy(true);
+    try {
+      const r = await api.updateCustomRole(role.id, body);
+      onSaved(r);
+      ui.toast.success('is_active' in extra ? (extra.is_active ? `"${r.name}" is shown again.` : `"${r.name}" is hidden from the role list.`) : 'Role saved.');
+    } catch (err) {
+      ui.toast.error(err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className={`p-3 rounded-xl border ${role.is_active ? 'border-slate-200' : 'border-dashed border-slate-300 bg-slate-50'} space-y-2`}>
+      <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
+        <span>{holders} active person(s){role.is_active ? '' : ' · Hidden'}</span>
+        <button type="button" disabled={busy} onClick={() => save({ is_active: !role.is_active })} className="font-semibold text-slate-600 hover:underline">
+          {role.is_active ? 'Hide from list' : 'Show again'}
+        </button>
+      </div>
+      <div className="grid grid-cols-1 sm:grid-cols-[1fr_1fr_auto] gap-2 items-center">
+        <input className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg" value={name} onChange={(e) => setName(e.target.value)} aria-label="Role name" />
+        <select className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg" value={base} onChange={(e) => setBase(e.target.value)} aria-label="Works like">
+          {BASE_ROLES.map(([id, label]) => <option key={id} value={id}>Works like {label}</option>)}
+        </select>
+        <button type="button" disabled={!changed || busy} onClick={() => save()} className="px-3 py-2 rounded-lg text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-40">Save</button>
+      </div>
     </div>
   );
 }

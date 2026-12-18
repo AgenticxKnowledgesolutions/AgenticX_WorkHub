@@ -24,6 +24,15 @@ class User(AbstractUser):
     def __str__(self):
         return f"{self.email} ({self.get_role_display()})"
 
+    def role_name(self):
+        """The role as people see it: an added role's name (e.g. "Accountant", owner 18 Dec 2026),
+        else the built-in label."""
+        emp = getattr(self, 'employee', None)
+        cr = getattr(emp, 'custom_role', None) if emp is not None else None
+        if cr is not None and cr.base_role == self.role:
+            return cr.name
+        return self.get_role_display()
+
 class DynamicRole(models.Model):
     name = models.CharField(max_length=50, unique=True)
     code = models.CharField(max_length=30, unique=True)

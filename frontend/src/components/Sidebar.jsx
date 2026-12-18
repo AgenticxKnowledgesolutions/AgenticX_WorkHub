@@ -200,7 +200,7 @@ export default function Sidebar({ open = false, onClose = () => {} }) {
           </div>
           <div className="min-w-0 flex-1">
             <div className="text-xs font-semibold text-white truncate">{user?.name}</div>
-            <div className="text-[11px] text-slate-400 truncate">{user?.designation || user?.role}</div>
+            <div className="text-[11px] text-slate-400 truncate">{user?.designation || user?.role_label || user?.role}</div>
           </div>
           <a href="https://www.agenticx.co.in/" target="_blank" rel="noopener noreferrer" title="AgenticX website"
             className="p-1.5 rounded-md text-slate-500 hover:text-cyan-300 hover:bg-slate-800 transition-colors">

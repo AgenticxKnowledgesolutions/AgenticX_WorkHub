@@ -12,8 +12,8 @@ from django.conf import settings
 
 from apps.accounts.emails import real_email_on, send_login_invite, send_profile_updated, set_password_link
 from apps.accounts.models import User
-from .models import Department, Designation, Employee
-from .serializers import DepartmentSerializer, DesignationSerializer, EmployeeSerializer
+from .models import CustomRole, Department, Designation, Employee
+from .serializers import CustomRoleSerializer, DepartmentSerializer, DesignationSerializer, EmployeeSerializer
 
 # Employee access rules (owner decision, 21 Nov 2026):
 # - Director: adds and edits employees (incl. role, status), resends login emails.
@@ -112,6 +112,22 @@ class DesignationViewSet(viewsets.ModelViewSet):
     http_method_names = ['get', 'post', 'put', 'patch', 'head', 'options']
 
 
+class CustomRoleViewSet(viewsets.ModelViewSet):
+    """Roles added by the Director/Admin (owner, 18 Dec 2026, option A). Each works like a built-in role.
+    Not deleted (people may hold them); changing "works like" updates everyone who has the role."""
+    queryset = CustomRole.objects.all().order_by('name')
+    serializer_class = CustomRoleSerializer
+    permission_classes = [LeadWrite]
+    http_method_names = ['get', 'post', 'put', 'patch', 'head', 'options']
+
+    def perform_update(self, serializer):
+        role = serializer.save()
+        # One by one (not a bulk update) so each person's access change lands in the Audit Log.
+        for u in User.objects.filter(employee__custom_role=role).exclude(role=role.base_role):
+            u.role = role.base_role
+            u.save(update_fields=['role'])
+
+
 class EmployeeViewSet(viewsets.ModelViewSet):
     serializer_class = EmployeeSerializer
     permission_classes = [DirectorWrite]
@@ -149,8 +165,10 @@ class EmployeeViewSet(viewsets.ModelViewSet):
     def perform_create(self, serializer):
         data = serializer.validated_data
         role = data.get('role')
+        if data.get('custom_role'):
+            role = data['custom_role'].base_role       # a role added on the form works like its base role
         self._check_target(role, adding=True)
-        data.pop('role')
+        data.pop('role', None)
         email = data['email']
         with transaction.atomic():
             first, last = split_name(data['full_name'])
@@ -172,6 +190,8 @@ class EmployeeViewSet(viewsets.ModelViewSet):
         user = emp.user
         data = serializer.validated_data
         new_role = data.pop('role', None)
+        if data.get('custom_role'):
+            new_role = data['custom_role'].base_role
         new_status = data.get('employment_status', emp.employment_status)
         is_own = user and user.pk == request_user.pk
         if not is_own:
@@ -203,6 +223,7 @@ class EmployeeViewSet(viewsets.ModelViewSet):
             data['last_working_day'] = None
         old = {f: getattr(emp, f) for f in FIELD_LABELS if f != 'role'}
         old_role = user.role if user else None
+        old_role_name = user.role_name() if user else None
         old_email = emp.email
 
         with transaction.atomic():
@@ -228,8 +249,8 @@ class EmployeeViewSet(viewsets.ModelViewSet):
                 Token.objects.filter(user=user).delete()  # logged out everywhere, at once
 
         changes = [FIELD_LABELS[f] for f, v in old.items() if getattr(emp, f) != v]
-        if new_role and new_role != old_role:
-            changes.append(f'Role: {dict(User.ROLE_CHOICES).get(new_role)}')
+        if user and user.role_name() != old_role_name:
+            changes.append(f'Role: {user.role_name()}')
         if old_email is None or emp.email != old_email:
             self._mail(lambda: send_login_invite(user, emp, 'email_changed'))
         elif changes and emp.employment_status == 'ACTIVE':

@@ -101,7 +101,7 @@ export default function Dashboard() {
       ],
     }
     : {
-      badge: ROLE_LABEL[role] || 'Staff',
+      badge: user?.role_label || ROLE_LABEL[role] || 'Staff',
       title: `Welcome, ${user?.name || ''}`,
       subtitle: isTrainerRole
         ? 'Your classes, batches, tasks and daily report for today.'
@@ -322,7 +322,7 @@ export default function Dashboard() {
             <h3 className="text-sm font-bold text-slate-900 mb-3">My Profile</h3>
             <div className="space-y-2 text-xs">
               {[
-                ['Name', user?.name], ['Employee ID', user?.employee_id], ['Role', ROLE_LABEL[role]],
+                ['Name', user?.name], ['Employee ID', user?.employee_id], ['Role', user?.role_label || ROLE_LABEL[role]],
                 ['Designation', user?.designation], ['Department', user?.department],
               ].map(([k, v]) => (
                 <div key={k} className="flex items-center justify-between gap-3 p-2.5 rounded-lg bg-slate-50 border border-slate-100">

@@ -120,7 +120,7 @@ def _account_details(user, employee):
         ('Employee ID', employee.employee_id),
         ('Name', employee.full_name),
         ('Login email', user.email),
-        ('Role', user.get_role_display()),
+        ('Role', user.role_name()),
         ('Designation', getattr(employee.designation, 'title', '') if employee.designation_id else ''),
         ('Department', getattr(employee.department, 'name', '') if employee.department_id else ''),
     ]

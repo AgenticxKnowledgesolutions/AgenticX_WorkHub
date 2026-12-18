@@ -22,6 +22,19 @@ class Designation(models.Model):
     def __str__(self):
         return self.title
 
+class CustomRole(models.Model):
+    """A role name added by the Director/Admin (owner, 18 Dec 2026, option A), e.g. "Accountant".
+    It works exactly like one of the built-in roles (base_role): that role decides what the person can do."""
+    BASE_ROLES = [('manager', 'Manager / Team Lead'), ('trainer', 'Trainer'), ('receptionist', 'Receptionist')]
+    name = models.CharField(max_length=60, unique=True)
+    base_role = models.CharField(max_length=20, choices=BASE_ROLES)
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self):
+        return self.name
+
+
 class Employee(models.Model):
     STATUS_CHOICES = [
         ('ACTIVE', 'Active'),
@@ -37,6 +50,7 @@ class Employee(models.Model):
     date_of_joining = models.DateField()
     department = models.ForeignKey(Department, on_delete=models.PROTECT, related_name='employees', null=True, blank=True)
     designation = models.ForeignKey(Designation, on_delete=models.PROTECT, related_name='employees', null=True, blank=True)
+    custom_role = models.ForeignKey(CustomRole, on_delete=models.SET_NULL, null=True, blank=True, related_name='employees')
     reporting_manager = models.ForeignKey('self', on_delete=models.SET_NULL, null=True, blank=True, related_name='direct_reports')
     employment_status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='ACTIVE')
     # Last day they work (resigned/inactive, or serving notice). Paid up to this day (3 Dec 2026).
