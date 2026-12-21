@@ -79,9 +79,20 @@ export default function PunchPanel({ onDone }) {
     return <div className="p-6 text-center text-xs text-slate-400">{problem ? problem.text : 'Loading…'}</div>;
   }
 
-  const option = (id, Icon, title, sub) => (
-    <button type="button" onClick={() => { setMode(id); setProblem(null); }}
-      className={`flex-1 text-left p-3 rounded-xl border-2 transition-all ${mode === id ? 'border-blue-600 bg-blue-50' : 'border-slate-200 hover:border-slate-300 bg-white'}`}>
+  // Owner, 18 Dec 2026: work from home needs a request made before the day starts (30 min before the
+  // start time). Staff without a waiting/approved request for today can't pick it here.
+  const w = info.wfh || {};
+  const wfhAllowed = w.free || w.request_status === 'PENDING' || w.request_status === 'APPROVED';
+  const wfhSub = w.free ? 'Remote work · Online, from anywhere'
+    : w.request_status === 'APPROVED' ? 'Your work from home for today is approved'
+    : w.request_status === 'PENDING' ? 'Your request for today is waiting for approval'
+    : w.request_status === 'REJECTED' ? 'Your request for today was not approved'
+    : w.can_apply_today ? `No request for today. Apply on the Leave page by ${t5(w.apply_by)}`
+    : 'No work-from-home request for today';
+
+  const option = (id, Icon, title, sub, disabled = false) => (
+    <button type="button" disabled={disabled} onClick={() => { setMode(id); setProblem(null); }}
+      className={`flex-1 text-left p-3 rounded-xl border-2 transition-all disabled:opacity-60 disabled:cursor-not-allowed ${mode === id ? 'border-blue-600 bg-blue-50' : 'border-slate-200 hover:border-slate-300 bg-white'}`}>
       <span className="flex items-center gap-2 text-sm font-bold text-slate-900"><Icon className={`w-4 h-4 ${mode === id ? 'text-blue-600' : 'text-slate-400'}`} /> {title}</span>
       <span className="block text-[11px] text-slate-500 mt-0.5">{sub}</span>
     </button>
@@ -112,14 +123,14 @@ export default function PunchPanel({ onDone }) {
           </div>
           <div className="flex flex-col sm:flex-row gap-2">
             {option('OFFICE', Building2, 'In office', info.office_check_required ? 'Your location must be inside the office' : 'Working from the office today')}
-            {option('WFH', Home, 'Work from home', 'Remote work · Online, from anywhere')}
+            {option('WFH', Home, 'Work from home', wfhSub, !wfhAllowed)}
           </div>
         </div>
       ) : (
         <>
           <div className="flex flex-col sm:flex-row gap-2">
             {option('OFFICE', Building2, 'In office', info.office_check_required ? 'Your location must be inside the office' : 'Working from the office today')}
-            {option('WFH', Home, 'Work from home', 'Remote work · Online, from anywhere. Needs a WFH request for today')}
+            {option('WFH', Home, 'Work from home', wfhSub, !wfhAllowed)}
           </div>
           {needsLocation && (
             <p className="text-[11px] text-slate-500 flex items-start gap-1.5"><MapPin className="w-3.5 h-3.5 flex-shrink-0 mt-px text-blue-600" />
@@ -133,19 +144,10 @@ export default function PunchPanel({ onDone }) {
       {problem && (
         <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800 space-y-2">
           <div className="flex items-start gap-2"><AlertTriangle className="w-4 h-4 flex-shrink-0 text-rose-600" /><span>{problem.text}</span></div>
-          {!checkedIn && mode === 'WFH' && problem.code === 'wfh_not_requested' && (
-            <button type="button" onClick={async () => {
-              const reason = await ui.prompt({ title: 'Apply for work from home today', label: 'Reason', required: true, multiline: true, confirmText: 'Apply & Check In' });
-              if (reason === null) return;
-              try {
-                const today = new Date().toLocaleDateString('en-CA');
-                await api.applyWfh({ start_date: today, end_date: today, reason });
-                setProblem(null);
-                checkIn();
-              } catch (err) { setProblem({ text: err.message }); }
-            }} className="text-[11px] font-bold text-indigo-700 hover:underline">Apply for work from home today and check in</button>
+          {!checkedIn && problem.code === 'wfh_not_requested' && w.can_apply_today && (
+            <a href="/leave?tab=wfh" className="block text-[11px] font-bold text-indigo-700 hover:underline">Go to Leave → Work from home to apply</a>
           )}
-          {!checkedIn && mode === 'OFFICE' && (problem.code === 'outside_office' || problem.code === 'location' || problem.code === 'location_inaccurate' || problem.code === 'location_required') && (
+          {!checkedIn && mode === 'OFFICE' && (problem.code === 'outside_office' || problem.code === 'location' || problem.code === 'location_inaccurate' || problem.code === 'location_required') && wfhAllowed && (
             <button type="button" onClick={() => { setMode('WFH'); setProblem(null); }} className="text-[11px] font-bold text-blue-700 hover:underline">Working from home today? Switch to Work from home</button>
           )}
         </div>

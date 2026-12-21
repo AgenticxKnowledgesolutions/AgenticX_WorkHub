@@ -51,8 +51,8 @@ def build_alerts(user):
     working_day = is_working_day(today)
     out = []
 
-    on_leave = bool(me) and LeaveRequest.objects.filter(employee=me, status='APPROVED', half_day='',
-                                                        start_date__lte=today, end_date__gte=today).exists()
+    on_leave = bool(me) and any(today.isoformat() not in (lv.revoked_dates or []) for lv in LeaveRequest.objects.filter(
+        employee=me, status='APPROVED', half_day='', start_date__lte=today, end_date__gte=today))
 
     if me:
         # Attendance

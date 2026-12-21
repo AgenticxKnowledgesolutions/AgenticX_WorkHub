@@ -391,7 +391,7 @@ export default function LeavePortal() {
             } catch (err) { ui.toast.error(err.message); }
           }}>
             <p className="text-xs font-bold text-indigo-700 bg-indigo-50 border border-indigo-100 rounded-lg px-3 py-2">{WFH_SUB}: work online from home or any other place.</p>
-            <p className="text-[11px] text-slate-500">You can apply in advance or on the same day. On a WFH day, choose "Work from home" when you check in.
+            <p className="text-[11px] text-slate-500">Apply in advance. For today, apply at least 30 minutes before your start time and before checking in. On a WFH day, choose "Work from home" when you check in.
               {summary ? ` This week so far: ${summary.wfh.this_week} day(s).` : ''}</p>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div><label className="block text-xs font-bold text-slate-700 mb-1">From Date</label>
@@ -775,11 +775,18 @@ function WfhTable({ rows, canManage, myCode, reload }) {
       confirmText: approve ? 'Approve' : 'Reject', danger: !approve,
     });
     if (remarks === null) return;
-    try { await (approve ? api.approveWfh(r.id, remarks) : api.rejectWfh(r.id, remarks)); ui.toast.success(approve ? 'Approved.' : 'Rejected.'); reload(); } catch (err) { ui.toast.error(err.message); }
+    try {
+      const res = await (approve ? api.approveWfh(r.id, remarks) : api.rejectWfh(r.id, remarks));
+      ui.toast.success(approve ? 'Approved.' : 'Rejected.');
+      if (res?.worked_days?.length) {
+        ui.alert({ title: 'Already worked from home', message: `${r.employee_name} had already checked in from home on ${res.worked_days.join(', ')}. That attendance stays as Work from home, with a note. If it should be different, correct it on the Attendance page.` });
+      }
+      reload();
+    } catch (err) { ui.toast.error(err.message); }
   };
   const cancel = async (r) => {
     if (!(await ui.confirm({ title: 'Cancel this WFH request?', message: range(r.start_date, r.end_date), confirmText: 'Cancel request', danger: true }))) return;
-    try { await api.cancelWfh(r.id); ui.toast.success('Cancelled.'); reload(); } catch (err) { ui.toast.error(err.message); }
+    try { const res = await api.cancelWfh(r.id); ui.toast.success(res?.detail || 'Cancelled.'); reload(); } catch (err) { ui.toast.error(err.message); }
   };
   const today = new Date().toLocaleDateString('en-CA');
   return (

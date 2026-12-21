@@ -73,6 +73,23 @@ def holiday_added(day, user):
                                         status__in=['ABSENT', 'LEAVE']).delete()
     for _, year, emp in touched:
         rebalance_lop(emp, year)
+    _recount_wfh(day)
+
+
+def _recount_wfh(day):
+    """Work from home counts only working days (owner, 21 Dec 2026: "fix all gap"): when a holiday is
+    added or removed inside a WFH request, its day count follows. All days holidays -> cancelled."""
+    from apps.leave.models import WFHRequest
+    for wfh in WFHRequest.objects.select_for_update().filter(status__in=['PENDING', 'APPROVED'],
+                                                             start_date__lte=day, end_date__gte=day):
+        n = len(working_days(wfh.start_date, wfh.end_date))
+        if n == 0:
+            wfh.status = 'CANCELLED'
+            wfh.review_remarks = (wfh.review_remarks + ' ' if wfh.review_remarks else '') + 'All days are holidays now.'
+            wfh.save(update_fields=['status', 'review_remarks', 'updated_at'])
+        elif n != wfh.total_days:
+            wfh.total_days = n
+            wfh.save(update_fields=['total_days', 'updated_at'])
 
 
 def holiday_removed(day, user):
@@ -102,3 +119,4 @@ def holiday_removed(day, user):
                 AttendanceRecord.objects.update_or_create(employee=lv.employee, date=day,
                                                           defaults={'status': 'LEAVE', 'total_hours': Decimal('0.00')})
         lv.save()
+    _recount_wfh(day)

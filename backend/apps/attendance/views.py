@@ -134,8 +134,9 @@ class AttendanceViewSet(viewsets.ReadOnlyModelViewSet):
                                            '"I came to work" and today\'s leave will be returned to your balance.',
                                  'code': 'on_leave'}, status=400)
             from apps.leave.models import LeaveRequest
-            revoke_today = LeaveRequest.objects.filter(employee=employee, status='APPROVED',
-                                                       start_date__lte=today, end_date__gte=today).first()
+            revoke_today = next((lv for lv in LeaveRequest.objects.filter(employee=employee, status='APPROVED',
+                                                                          start_date__lte=today, end_date__gte=today)
+                                 if today.isoformat() not in (lv.revoked_dates or [])), None)
 
         # WFH (owner, 1 Dec 2026): only on a day with a work-from-home request (applied earlier or today).
         if is_wfh and not free:
@@ -143,9 +144,20 @@ class AttendanceViewSet(viewsets.ReadOnlyModelViewSet):
             wfh_today = WFHRequest.objects.filter(employee=employee, start_date__lte=today, end_date__gte=today)
             if not wfh_today.filter(status__in=['PENDING', 'APPROVED']).exists():
                 rejected = wfh_today.filter(status='REJECTED').exists()
-                return Response({'detail': ('Your work-from-home request for today was not approved. Please check in from the office.'
-                                            if rejected else 'Apply for work from home for today first (Leave page, or the button below), then check in.'),
-                                 'code': 'wfh_rejected' if rejected else 'wfh_not_requested'}, status=400)
+                if rejected:
+                    msg = 'Your work-from-home request for today was not approved. Please check in from the office.'
+                else:
+                    # Owner, 18 Dec 2026: WFH must be requested before the day starts, not at check-in time.
+                    from apps.leave.rules import wfh_today_deadline, WFH_NOTICE_MINUTES
+                    deadline = wfh_today_deadline(employee)
+                    if now.time() <= deadline:
+                        msg = (f'You have no work-from-home request for today. Apply for it first (by {ampm(deadline)}, '
+                               f'{WFH_NOTICE_MINUTES} minutes before your start time), then check in.')
+                    else:
+                        msg = (f'You have no work-from-home request for today. It had to be applied by {ampm(deadline)} '
+                               f'({WFH_NOTICE_MINUTES} minutes before your start time). Please check in from the office, '
+                               'or speak to the Director/Admin.')
+                return Response({'detail': msg, 'code': 'wfh_rejected' if rejected else 'wfh_not_requested'}, status=400)
 
         # Trusted attendance (27 Nov 2026): office check-in only from inside the office area.
         loc = geo.read_location(request.data)
@@ -241,7 +253,20 @@ class AttendanceViewSet(viewsets.ReadOnlyModelViewSet):
         employee = self._own_employee(request)
         record = AttendanceRecord.objects.filter(employee=employee, date=timezone.localdate()).first() if employee else None
         offices = list(OfficeLocation.objects.filter(is_active=True).values('name', 'radius_m'))
+        wfh = None
+        if employee:
+            from apps.leave.models import WFHRequest
+            from apps.leave.rules import wfh_today_deadline
+            today = timezone.localdate()
+            req = (WFHRequest.objects.filter(employee=employee, start_date__lte=today, end_date__gte=today)
+                   .exclude(status='CANCELLED').order_by('-created_at').first())
+            deadline = wfh_today_deadline(employee)
+            wfh = {'free': is_free_role(employee), 'request_status': req.status if req else None,
+                   'apply_by': deadline.strftime('%H:%M'),
+                   'can_apply_today': bool(not (record and record.check_in_time) and not req
+                                           and timezone.localtime().time() <= deadline)}
         return Response({
+            'wfh': wfh,
             'record': AttendanceRecordSerializer(record).data if record else None,
             'work_hours': {'start': (employee.work_start or OFFICE_START).strftime('%H:%M'),
                            'end': (employee.work_end or OFFICE_END).strftime('%H:%M')} if employee else None,

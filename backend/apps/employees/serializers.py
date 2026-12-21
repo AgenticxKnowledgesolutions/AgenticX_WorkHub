@@ -12,6 +12,34 @@ SENSITIVE_FIELDS = ('phone', 'emergency_contact_name', 'emergency_contact_phone'
 ROLE_LABELS = dict(User.ROLE_CHOICES)
 
 
+def _already(qs, what, name):
+    """'Already exists' message; for a hidden one, says how to bring it back (owner, 21 Dec 2026)."""
+    existing = qs.first()
+    if existing is not None and not existing.is_active:
+        return f'"{name}" already exists but is hidden. Show it again from People → Manage lists, then choose it.'
+    return f'This {what} already exists. Choose it from the list.'
+
+
+def _plain_name(text):
+    """'Rahul (Brother)' -> 'rahul'; spaces, dots and case ignored."""
+    return re.sub(r'[\s.]+', ' ', re.sub(r'\(.*?\)', '', text or '')).strip().lower()
+
+
+def _last_digits(text):
+    digits = re.sub(r'\D', '', text or '')
+    return digits[-10:] if len(digits) >= 9 else ''
+
+
+def own_details_as_emergency(full_name, phone, ec_name, ec_phone):
+    """Errors when the employee's own name or number is given as their emergency contact."""
+    errors = {}
+    if _plain_name(ec_name) and _plain_name(ec_name) == _plain_name(full_name):
+        errors['emergency_contact_name'] = "This is the employee's own name. The emergency contact must be someone else (e.g. a family member)."
+    if _last_digits(ec_phone) and _last_digits(ec_phone) == _last_digits(phone):
+        errors['emergency_contact_phone'] = "This is the employee's own phone number. Please give a different person's number."
+    return errors
+
+
 def _auto_code(prefix, text, model):
     """Short unique code from a name, e.g. 'Python Trainer' -> 'DES-PYTHON-TRAINER'."""
     base = f"{prefix}-{re.sub(r'[^A-Z0-9]+', '-', text.upper()).strip('-')}"[:17].rstrip('-')
@@ -38,7 +66,7 @@ class DepartmentSerializer(serializers.ModelSerializer):
         if self.instance:
             qs = qs.exclude(pk=self.instance.pk)
         if qs.exists():
-            raise serializers.ValidationError('This department already exists.')
+            raise serializers.ValidationError(_already(qs, 'department', v))
         return v
 
     def create(self, data):
@@ -64,7 +92,7 @@ class DesignationSerializer(serializers.ModelSerializer):
         if self.instance:
             qs = qs.exclude(pk=self.instance.pk)
         if qs.exists():
-            raise serializers.ValidationError('This designation already exists. Choose it from the list.')
+            raise serializers.ValidationError(_already(qs, 'designation', v))
         return v
 
     def create(self, data):
@@ -91,7 +119,7 @@ class CustomRoleSerializer(serializers.ModelSerializer):
         if self.instance:
             qs = qs.exclude(pk=self.instance.pk)
         if qs.exists():
-            raise serializers.ValidationError('This role already exists. Choose it from the list.')
+            raise serializers.ValidationError(_already(qs, 'role', v))
         return v
 
 
@@ -201,7 +229,35 @@ class EmployeeSerializer(serializers.ModelSerializer):
                 raise serializers.ValidationError(errors)
         if 'emergency_contact_name' in attrs:
             attrs['emergency_contact_name'] = ' '.join(attrs['emergency_contact_name'].split())
-        start = attrs.get('work_start', getattr(self.instance, 'work_start', None))
+        # The emergency contact must be someone else (owner, 18 Dec 2026): not the employee's own name or number.
+        if {'full_name', 'phone', 'emergency_contact_name', 'emergency_contact_phone'} & set(attrs):
+            errors = own_details_as_emergency(
+                attrs.get('full_name', getattr(self.instance, 'full_name', '')),
+                attrs.get('phone', getattr(self.instance, 'phone', '')),
+                attrs.get('emergency_contact_name', getattr(self.instance, 'emergency_contact_name', '')),
+                attrs.get('emergency_contact_phone', getattr(self.instance, 'emergency_contact_phone', '')))
+            if errors:
+                raise serializers.ValidationError(errors)
+        # Hidden items (Manage lists > "Hide from list") are not given to anyone new; a person who
+        # already has one keeps it (owner, 21 Dec 2026: "fix all gap").
+        hidden = {}
+        for field, what in (('department', 'department'), ('designation', 'designation'), ('custom_role', 'role')):
+            item = attrs.get(field)
+            if item is not None and not item.is_active and getattr(self.instance, f'{field}_id', None) != item.pk:
+                hidden[field if field != 'custom_role' else 'role'] = (
+                    f'"{getattr(item, "title", None) or item.name}" is hidden from the list. Show it again from People → Manage lists, or choose another {what}.')
+        if hidden:
+            raise serializers.ValidationError(hidden)
+        # A designation that belongs to a department fits only that department (checked when either changes).
+        changed = [f for f in ('department', 'designation')
+                   if f in attrs and getattr(attrs[f], 'pk', None) != getattr(self.instance, f'{f}_id', None)]
+        if changed:   # the full form always sends both: old records are only checked when one really changes
+            dept = attrs.get('department', getattr(self.instance, 'department', None))
+            des = attrs.get('designation', getattr(self.instance, 'designation', None))
+            if dept and des and des.department_id and des.department_id != dept.pk:
+                raise serializers.ValidationError({'designation': f'"{des.title}" belongs to the {des.department.name} '
+                                                                  f'department. Choose a designation of {dept.name}.'})
+        start =attrs.get('work_start', getattr(self.instance, 'work_start', None))
         end = attrs.get('work_end', getattr(self.instance, 'work_end', None))
         if start and end and end <= start:
             raise serializers.ValidationError({'work_end': 'Out time must be after the In time.'})

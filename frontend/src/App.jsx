@@ -53,7 +53,7 @@ function AppLayout() {
   return (
     <div className="min-h-screen bg-slate-50 font-sans">
       <Sidebar open={menuOpen} onClose={() => setMenuOpen(false)} />
-      <div className="lg:pl-64 flex flex-col min-h-screen min-w-0">
+      <div className="xl:pl-64 flex flex-col min-h-screen min-w-0">
         <Navbar onOpenCheckInModal={() => setIsQuickCheckInOpen(true)} onOpenMenu={() => setMenuOpen(true)} />
         <main className="flex-1 p-3 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto min-w-0">
           <Routes>

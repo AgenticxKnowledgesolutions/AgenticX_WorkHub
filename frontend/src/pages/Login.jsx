@@ -1,8 +1,8 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { api } from '../services/api';
 import logoImg from '../assets/agenticx-logo.png';
-import { Lock, Mail, ArrowRight, ShieldCheck, Eye, EyeOff, ArrowLeft, MailCheck } from 'lucide-react';
+import { Lock, Mail, ArrowRight, ShieldCheck, Eye, EyeOff, ArrowLeft, MailCheck, Timer } from 'lucide-react';
 
 // Sign-in page: original dark design (owner preference, 27 Nov 2026), brand shown as "AgenticX WorkHub".
 export default function Login({ onBack }) {
@@ -16,6 +16,20 @@ export default function Login({ onBack }) {
     if (notice) sessionStorage.removeItem('agenticx_login_notice');
     return notice;
   });
+
+  // Login lock (owner, 21 Dec 2026): after 5 wrong passwords the email waits 10 minutes; show the time left.
+  const [lock, setLock] = useState(null);          // { email, until (ms) }
+  const [now, setNow] = useState(Date.now());
+  const lockLeft = lock && lock.email === email.trim().toLowerCase() ? Math.max(0, Math.ceil((lock.until - now) / 1000)) : 0;
+  useEffect(() => {
+    if (!lock) return undefined;
+    const t = setInterval(() => {
+      setNow(Date.now());
+      if (Date.now() >= lock.until) { setLock(null); setError(null); }
+    }, 1000);
+    return () => clearInterval(t);
+  }, [lock]);
+  const mmss = (sec) => `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
 
   // "Forgot password?" (owner, 9 Dec 2026): emails a one-time link to set a new password.
   const [forgot, setForgot] = useState(() => new URLSearchParams(window.location.search).has('forgot'));
@@ -46,6 +60,12 @@ export default function Login({ onBack }) {
       setError(null);
       await login(email, password);
     } catch (err) {
+      if (err.retryAfter) {
+        setLock({ email: email.trim().toLowerCase(), until: Date.now() + err.retryAfter * 1000 });
+        setNow(Date.now());
+        setError(null);
+        return;
+      }
       setError(err.message || 'Sign-in failed. Please check your email and password.');
     } finally {
       setLoading(false);
@@ -81,6 +101,17 @@ export default function Login({ onBack }) {
             <div role="alert" className="mb-4 p-3 rounded-xl bg-rose-950/60 border border-rose-800 text-rose-300 text-xs font-semibold flex items-center gap-2">
               <span className="w-2 h-2 rounded-full bg-rose-500 flex-shrink-0"></span>
               <span>{error}</span>
+            </div>
+          )}
+
+          {lockLeft > 0 && !forgot && (
+            <div role="alert" className="mb-4 p-3 rounded-xl bg-amber-950/50 border border-amber-800 text-amber-200 text-xs flex items-start gap-2.5">
+              <Timer className="w-4 h-4 mt-0.5 flex-shrink-0 text-amber-400" />
+              <div>
+                <p className="font-bold">Too many wrong attempts</p>
+                <p className="mt-0.5 text-amber-200/80">For your safety this login is paused. Try again in{' '}
+                  <span className="font-mono font-bold text-white text-sm">{mmss(lockLeft)}</span>, or use "Forgot password?" below.</p>
+              </div>
             </div>
           )}
 
@@ -142,9 +173,9 @@ export default function Login({ onBack }) {
               </div>
             </div>
 
-            <button type="submit" disabled={loading}
+            <button type="submit" disabled={loading || lockLeft > 0}
               className="w-full py-2.5 px-4 rounded-xl text-xs font-bold text-white bg-gradient-to-r from-blue-600 via-blue-500 to-cyan-500 hover:from-blue-500 hover:to-cyan-400 shadow-lg shadow-blue-900/50 transition-all flex items-center justify-center gap-2 disabled:opacity-70">
-              <span>{loading ? 'Signing in…' : 'Sign In to WorkHub'}</span>
+              <span>{lockLeft > 0 ? `Try again in ${mmss(lockLeft)}` : loading ? 'Signing in…' : 'Sign In to WorkHub'}</span>
               <ArrowRight className="w-4 h-4" />
             </button>
           </form>

@@ -69,8 +69,9 @@ def required_employees(day):
     if day < timezone.localdate():
         who |= Q(last_working_day__gte=day)
     from apps.leave.models import LeaveRequest
-    on_leave = LeaveRequest.objects.filter(status='APPROVED', start_date__lte=day, end_date__gte=day, half_day='') \
-        .values_list('employee_id', flat=True)
+    on_leave = [lv.employee_id for lv in LeaveRequest.objects.filter(status='APPROVED', start_date__lte=day,
+                                                                      end_date__gte=day, half_day='')
+                if day.isoformat() not in (lv.revoked_dates or [])]   # revoked days: they came to work
     return (Employee.objects.select_related('department', 'designation', 'user')
             .filter(who, user__isnull=False,
                     date_of_joining__lte=day,

@@ -102,8 +102,8 @@ export default function Sidebar({ open = false, onClose = () => {} }) {
 
   return (
     <>
-    {open && <div className="fixed inset-0 z-40 bg-slate-900/60 lg:hidden" onClick={onClose} aria-hidden="true" />}
-    <aside className={`fixed inset-y-0 left-0 w-64 max-w-[85vw] bg-[#0B132B] text-slate-300 flex flex-col z-50 lg:z-40 border-r border-slate-800 shadow-xl select-none transition-transform duration-200 ${open ? 'translate-x-0' : '-translate-x-full'} lg:translate-x-0`}>
+    {open && <div className="fixed inset-0 z-40 bg-slate-900/60 xl:hidden" onClick={onClose} aria-hidden="true" />}
+    <aside className={`fixed inset-y-0 left-0 w-64 max-w-[85vw] bg-[#0B132B] text-slate-300 flex flex-col z-50 xl:z-40 border-r border-slate-800 shadow-xl select-none transition-transform duration-200 ${open ? 'translate-x-0' : '-translate-x-full'} xl:translate-x-0`}>
       {/* Brand Header */}
       <div className="h-16 px-5 flex items-center border-b border-slate-800/80 bg-[#090F24] flex-shrink-0">
         <AgenticXLogo inverted={true} />

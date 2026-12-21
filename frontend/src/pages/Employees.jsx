@@ -28,6 +28,14 @@ const label = 'block text-xs font-bold text-slate-700 mb-1';
 const listOf = (r) => (r && r.results) || r || [];
 const today = () => new Date().toLocaleDateString('en-CA');
 const ID_PREFIX = 'AKSKL';
+
+// Same rule as the server: the emergency contact must not be the employee's own name or phone number.
+const plainName = (t) => (t || '').replace(/\(.*?\)/g, '').replace(/[\s.]+/g, ' ').trim().toLowerCase();
+const lastDigits = (t) => { const d = (t || '').replace(/\D/g, ''); return d.length >= 9 ? d.slice(-10) : ''; };
+const ownEmergency = (f) => ({
+  name: !!plainName(f.emergency_contact_name) && plainName(f.emergency_contact_name) === plainName(f.full_name),
+  phone: !!lastDigits(f.emergency_contact_phone) && lastDigits(f.emergency_contact_phone) === lastDigits(f.phone),
+});
 // Split "AKSKL02006" into the editable number "02006"; other (old) IDs stay as full text.
 const idNumber = (id) => (id && id.toUpperCase().startsWith(ID_PREFIX) ? id.slice(ID_PREFIX.length) : null);
 
@@ -158,6 +166,8 @@ export default function Employees() {
     e.preventDefault();
     const { id, _originalEmail, _originalStatus, _prefixed, _files, ...f } = form;
     if (!f.emergency_contact_name.trim() || !f.emergency_contact_phone.trim()) { ui.toast.error('Emergency contact name and number are required.'); return; }
+    const own = ownEmergency(f);
+    if (own.name || own.phone) { ui.toast.error(`The emergency contact can't be the employee themselves: their own ${own.name && own.phone ? 'name and number were' : own.name ? 'name was' : 'number was'} entered.`); return; }
     if (!f.work_start || !f.work_end || f.work_end <= f.work_start) { ui.toast.error('Working hours: the Out time must be after the In time.'); return; }
     if (_prefixed) {
       const num = (f.employee_id || '').trim();
@@ -298,9 +308,9 @@ export default function Employees() {
           </p>
         </div>
         <div className="flex items-center gap-2">
-          {canEdit && customRoles.length > 0 && (
-            <button onClick={() => setRolesOpen(true)} className="px-3 py-2 rounded-xl text-xs font-semibold text-slate-700 bg-white hover:bg-slate-50 border border-slate-200" title="Rename, change or hide the roles you added">
-              Manage roles
+          {canEdit && (
+            <button onClick={() => setRolesOpen(true)} className="px-3 py-2 rounded-xl text-xs font-semibold text-slate-700 bg-white hover:bg-slate-50 border border-slate-200" title="Edit or delete added roles, departments and designations">
+              Manage lists
             </button>
           )}
           {canEdit && (
@@ -420,12 +430,6 @@ export default function Employees() {
       </Modal>
 
       {/* Add / Edit (Director) */}
-      <Modal isOpen={rolesOpen} onClose={() => setRolesOpen(false)} title="Manage added roles" maxWidth="max-w-2xl">
-        {rolesOpen && (
-          <ManageRoles roles={customRoles} employees={employees}
-            onSaved={(r) => { setCustomRoles((list) => list.map((c) => (c.id === r.id ? r : c)).sort((a, b) => a.name.localeCompare(b.name))); loadOrgData(); }} />
-        )}
-      </Modal>
 
       <Modal isOpen={!!form} onClose={() => setForm(null)} title={form?.id ? `Edit ${form.full_name}` : 'Add Employee'} maxWidth="max-w-3xl">
         {form && (
@@ -452,14 +456,14 @@ export default function Employees() {
               </div>
               <div className="sm:col-span-2"><label className={label}>Login Email *</label><input required type="email" className={input} value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} placeholder="name@example.com" /></div>
               <div><label className={label}>Phone</label><input className={input} value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} placeholder="+91 94960 00000" /></div>
-              <div><label className={label}>Role *</label>
+              <div><label className={label}>Role *<button type="button" onClick={() => setRolesOpen('roles')} className="float-right text-[11px] font-semibold text-blue-600 hover:underline">Edit list</button></label>
                 <select required className={input} value={form.role} disabled={form.id && form.email === user?.email}
                   onChange={(e) => (e.target.value === '__new' ? setNewRole({ name: '', base_role: '' }) : setForm({ ...form, role: e.target.value }))}>
                   <option value="">Select…</option>
                   {roleChoices(form).map((r) => <option key={r.id} value={r.id}>{r.label}</option>)}
                   {!(form.id && form.email === user?.email) && customRoles.filter((c) => c.is_active || form.role === `c${c.id}`).length > 0 && (
                     <optgroup label="Added roles">
-                      {customRoles.filter((c) => c.is_active || form.role === `c${c.id}`).map((c) => <option key={c.id} value={`c${c.id}`}>{c.name} (works like {c.base_role_label})</option>)}
+                      {customRoles.filter((c) => c.is_active || form.role === `c${c.id}`).map((c) => <option key={c.id} value={`c${c.id}`}>{c.name} (works like {c.base_role_label}){c.is_active ? '' : ' (hidden)'}</option>)}
                     </optgroup>
                   )}
                   {!(form.id && form.email === user?.email) && <option value="__new">+ Add new role…</option>}
@@ -492,17 +496,24 @@ export default function Employees() {
                   <p className="text-[10px] text-slate-500 mt-1">Salary is paid up to this day. Left empty, today is used.</p>
                 </div>
               )}
-              <div><label className={label}>Department</label>
-                <select className={input} value={form.department} onChange={(e) => (e.target.value === '__new' ? addDepartment() : setForm({ ...form, department: e.target.value }))}>
+              <div><label className={label}>Department<button type="button" onClick={() => setRolesOpen('departments')} className="float-right text-[11px] font-semibold text-blue-600 hover:underline">Edit list</button></label>
+                <select className={input} value={form.department} onChange={(e) => {
+                  if (e.target.value === '__new') return addDepartment();
+                  const dep = e.target.value;
+                  const des = designations.find((d) => String(d.id) === String(form.designation));
+                  // A designation of another department is cleared when the department changes (21 Dec 2026).
+                  const fits = !des || !des.department || !dep || String(des.department) === String(dep);
+                  setForm({ ...form, department: dep, designation: fits ? form.designation : '' });
+                }}>
                   <option value="">—</option>
-                  {departments.filter((d) => d.is_active !== false).map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+                  {departments.filter((d) => d.is_active !== false || String(d.id) === String(form.department)).map((d) => <option key={d.id} value={d.id}>{d.name}{d.is_active === false ? ' (hidden)' : ''}</option>)}
                   <option value="__new">+ Add new department…</option>
                 </select>
               </div>
-              <div><label className={label}>Designation</label>
+              <div><label className={label}>Designation<button type="button" onClick={() => setRolesOpen('designations')} className="float-right text-[11px] font-semibold text-blue-600 hover:underline">Edit list</button></label>
                 <select className={input} value={form.designation} onChange={(e) => (e.target.value === '__new' ? addDesignation() : setForm({ ...form, designation: e.target.value }))}>
                   <option value="">—</option>
-                  {filteredDesignations.filter((d) => d.is_active !== false || String(d.id) === String(form.designation)).map((d) => <option key={d.id} value={d.id}>{d.title}</option>)}
+                  {filteredDesignations.filter((d) => d.is_active !== false || String(d.id) === String(form.designation)).map((d) => <option key={d.id} value={d.id}>{d.title}{d.is_active === false ? ' (hidden)' : ''}</option>)}
                   <option value="__new">+ Add new designation…</option>
                 </select>
                 <p className="text-[10px] text-slate-400 mt-0.5">Job title, e.g. Python Trainer. Role decides access.</p>
@@ -527,8 +538,10 @@ export default function Employees() {
                   {['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'].map((g) => <option key={g} value={g}>{g}</option>)}
                 </select>
               </div>
-              <div><label className={label}>Emergency Contact Name *</label><input required className={input} value={form.emergency_contact_name} onChange={(e) => setForm({ ...form, emergency_contact_name: e.target.value })} placeholder="e.g. Rahul (Brother)" /></div>
-              <div><label className={label}>Emergency Contact Number *</label><input required type="tel" className={input} value={form.emergency_contact_phone} onChange={(e) => setForm({ ...form, emergency_contact_phone: e.target.value })} placeholder="e.g. 9847012345" /></div>
+              <div><label className={label}>Emergency Contact Name *</label><input required className={`${input} ${ownEmergency(form).name ? 'border-red-400 bg-red-50' : ''}`} value={form.emergency_contact_name} onChange={(e) => setForm({ ...form, emergency_contact_name: e.target.value })} placeholder="e.g. Rahul (Brother)" />
+                {ownEmergency(form).name && <p className="mt-1 text-xs text-red-600">⚠ This is the employee's own name. Give someone else (e.g. a family member).</p>}</div>
+              <div><label className={label}>Emergency Contact Number *</label><input required type="tel" className={`${input} ${ownEmergency(form).phone ? 'border-red-400 bg-red-50' : ''}`} value={form.emergency_contact_phone} onChange={(e) => setForm({ ...form, emergency_contact_phone: e.target.value })} placeholder="e.g. 9847012345" />
+                {ownEmergency(form).phone && <p className="mt-1 text-xs text-red-600">⚠ This is the employee's own phone number. Give a different person's number.</p>}</div>
               <div className="sm:col-span-3"><label className={label}>Skills</label><input className={input} value={form.skills} onChange={(e) => setForm({ ...form, skills: e.target.value })} placeholder="Comma separated, e.g. Python, Excel" /></div>
               <div className="sm:col-span-3"><label className={label}>Bio / Notes</label><textarea rows={2} className={input} value={form.bio} onChange={(e) => setForm({ ...form, bio: e.target.value })} /></div>
             </div>
@@ -573,6 +586,13 @@ export default function Employees() {
               </button>
             </div>
           </form>
+        )}
+      </Modal>
+
+      <Modal isOpen={rolesOpen} onClose={() => setRolesOpen(false)} title="Manage lists" maxWidth="max-w-2xl">
+        {rolesOpen && (
+          <ManageLists roles={customRoles} departments={departments} designations={designations} employees={employees}
+            onChanged={loadOrgData} startTab={typeof rolesOpen === 'string' ? rolesOpen : 'roles'} />
         )}
       </Modal>
     </div>
@@ -770,64 +790,171 @@ function QualificationDocs({ employeeId, compact = false }) {
   );
 }
 
-// "Manage roles" (owner, 18 Dec 2026): rename an added role, change what it works like, or hide it.
+// "Manage lists" (owner, 18 + 21 Dec 2026): added roles, departments and designations can be renamed,
+// hidden from the lists or deleted. The server deletes only when nobody (current or former staff) has it.
 const BASE_ROLES = [['manager', 'Manager / Team Lead'], ['trainer', 'Trainer'], ['receptionist', 'Receptionist']];
+const inputCls = 'w-full px-3 py-2 text-xs border border-slate-200 rounded-lg';
 
-function ManageRoles({ roles, employees, onSaved }) {
+function ManageLists({ roles, departments, designations, employees, onChanged, startTab = 'roles' }) {
+  const [tab, setTab] = useState(startTab);
+  const users = (key, id) => employees.filter((e) => String(e[key]) === String(id));
+  const tabs = [['roles', 'Roles', roles.length + BUILT_IN.length], ['departments', 'Departments', departments.length], ['designations', 'Designations', designations.length]];
+  const kinds = {
+    roles: { items: roles, what: 'role', key: 'custom_role', label: (r) => r.name, field: 'name',
+      update: api.updateCustomRole, remove: api.deleteCustomRole,
+      note: 'Roles you add can be renamed, hidden or deleted. Each gives people the same access as the role it works like. Hidden roles are not offered for new people; people who have one keep it.' },
+    departments: { items: departments, what: 'department', key: 'department', label: (d) => d.name, field: 'name',
+      update: api.updateDepartment, remove: api.deleteDepartment,
+      note: 'Hidden departments are not offered for new people; people in them keep it. A department can be deleted only when nobody is in it.' },
+    designations: { items: designations, what: 'designation', key: 'designation', label: (d) => d.title, field: 'title',
+      update: api.updateDesignation, remove: api.deleteDesignation,
+      note: 'Designation = job title. Hidden ones are not offered for new people. A designation can be deleted only when nobody has it.' },
+  };
+  const k = kinds[tab];
   return (
     <div className="space-y-3">
-      <p className="text-[11px] text-slate-500">Each added role gives people the same access as the role it works like. Hidden roles are not offered for new people; people who have one keep it.</p>
-      {roles.map((r) => <RoleRow key={r.id} role={r} holders={employees.filter((e) => e.custom_role === r.id && e.employment_status === 'ACTIVE').length} onSaved={onSaved} />)}
+      <div className="flex gap-1 border-b border-slate-200 overflow-x-auto">
+        {tabs.map(([id, label, n]) => (
+          <button key={id} type="button" onClick={() => setTab(id)}
+            className={`px-3 py-2 text-xs font-bold border-b-2 -mb-px whitespace-nowrap ${tab === id ? 'border-blue-600 text-blue-700' : 'border-transparent text-slate-500 hover:text-slate-800'}`}>
+            {label} <span className="font-normal text-slate-400">({n})</span>
+          </button>
+        ))}
+      </div>
+      <p className="text-[11px] text-slate-500">{k.note}</p>
+      {tab === 'roles' && <AddRoleBox onChanged={onChanged} />}
+      {tab === 'roles' && k.items.length > 0 && <p className="text-[11px] font-bold text-slate-700 uppercase tracking-wide pt-1">Roles you added</p>}
+      {k.items.length === 0 && tab !== 'roles' && <p className="text-xs text-slate-400 text-center py-6">Nothing added yet.</p>}
+      {k.items.map((item) => (
+        <ListRow key={`${tab}-${item.id}`} kind={k} tab={tab} item={item} departments={departments} designations={designations}
+          people={users(k.key, item.id)} onChanged={onChanged} />
+      ))}
+      {tab === 'roles' && (
+        <div className="space-y-2 pt-1">
+          <p className="text-[11px] font-bold text-slate-700 uppercase tracking-wide">Built-in roles</p>
+          <p className="text-[11px] text-slate-500">These decide what people can see and do in WorkHub, so they can't be renamed or deleted. To use a different name (e.g. "Counsellor"), add a role above that works like one of them.</p>
+          {BUILT_IN.map((r) => {
+            const n = employees.filter((e) => e.user_role === r.id && e.employment_status === 'ACTIVE' && !roles.some((c) => c.id === e.custom_role && c.base_role === r.id)).length;
+            return (
+              <div key={r.id} className="px-3 py-2.5 rounded-xl border border-slate-200 bg-slate-50 flex items-center justify-between gap-2 text-xs">
+                <span className="font-semibold text-slate-800">{r.label}</span>
+                <span className="text-[11px] text-slate-500 whitespace-nowrap">{r.id === 'admin' ? '' : `${n} active person(s) · `}🔒 Built-in</span>
+              </div>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }
 
-function RoleRow({ role, holders, onSaved }) {
-  const [name, setName] = useState(role.name);
-  const [base, setBase] = useState(role.base_role);
+// Built-in roles shown (read only) in Manage lists. Intern is no longer offered (9 Dec 2026).
+const BUILT_IN = [
+  { id: 'director', label: 'Director' }, { id: 'admin', label: 'Admin' }, { id: 'manager', label: 'Manager / Team Lead' },
+  { id: 'trainer', label: 'Trainer' }, { id: 'receptionist', label: 'Receptionist' },
+];
+
+function AddRoleBox({ onChanged }) {
+  const [name, setName] = useState('');
+  const [base, setBase] = useState('');
   const [busy, setBusy] = useState(false);
-  const changed = name.trim() !== role.name || base !== role.base_role;
-  const save = async (extra = {}) => {
-    const body = { ...extra };
-    if (!('is_active' in extra)) {
-      if (!name.trim()) { ui.toast.error('Type the role name.'); return; }
-      if (name.trim() !== role.name) body.name = name.trim();
-      if (base !== role.base_role) {
-        const label = BASE_ROLES.find(([id]) => id === base)?.[1];
-        const ok = await ui.confirm({
-          title: `Change "${role.name}" to work like ${label}?`,
-          message: `${holders} active person(s) with this role will get the access of ${label} at once (menus and what they can do).`,
-          confirmText: 'Yes, change it',
-        });
-        if (!ok) return;
-        body.base_role = base;
-      }
-    }
+  const add = async () => {
+    if (!name.trim() || !base) { ui.toast.error('Type the role name and choose what it works like.'); return; }
     setBusy(true);
     try {
-      const r = await api.updateCustomRole(role.id, body);
-      onSaved(r);
-      ui.toast.success('is_active' in extra ? (extra.is_active ? `"${r.name}" is shown again.` : `"${r.name}" is hidden from the role list.`) : 'Role saved.');
-    } catch (err) {
-      ui.toast.error(err.message);
-    } finally {
-      setBusy(false);
-    }
+      const r = await api.createCustomRole({ name: name.trim(), base_role: base });
+      ui.toast.success(`Role "${r.name}" added.`);
+      setName(''); setBase('');
+      onChanged();
+    } catch (err) { ui.toast.error(err.message); } finally { setBusy(false); }
   };
   return (
-    <div className={`p-3 rounded-xl border ${role.is_active ? 'border-slate-200' : 'border-dashed border-slate-300 bg-slate-50'} space-y-2`}>
-      <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
-        <span>{holders} active person(s){role.is_active ? '' : ' · Hidden'}</span>
-        <button type="button" disabled={busy} onClick={() => save({ is_active: !role.is_active })} className="font-semibold text-slate-600 hover:underline">
-          {role.is_active ? 'Hide from list' : 'Show again'}
-        </button>
-      </div>
+    <div className="p-3 rounded-xl border border-blue-200 bg-blue-50/50 space-y-2">
+      <p className="text-[11px] font-bold text-blue-800">Add a new role</p>
       <div className="grid grid-cols-1 sm:grid-cols-[1fr_1fr_auto] gap-2 items-center">
-        <input className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg" value={name} onChange={(e) => setName(e.target.value)} aria-label="Role name" />
-        <select className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg" value={base} onChange={(e) => setBase(e.target.value)} aria-label="Works like">
+        <input className={inputCls} value={name} onChange={(e) => setName(e.target.value)} placeholder="Role name, e.g. Counsellor" aria-label="New role name" />
+        <select className={inputCls} value={base} onChange={(e) => setBase(e.target.value)} aria-label="Works like">
+          <option value="">Works like…</option>
           {BASE_ROLES.map(([id, label]) => <option key={id} value={id}>Works like {label}</option>)}
         </select>
-        <button type="button" disabled={!changed || busy} onClick={() => save()} className="px-3 py-2 rounded-lg text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-40">Save</button>
+        <button type="button" disabled={busy} onClick={add} className="px-3 py-2 rounded-lg text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-40 flex items-center gap-1"><Plus className="w-3.5 h-3.5" /> Add</button>
+      </div>
+    </div>
+  );
+}
+
+function ListRow({ kind, tab, item, departments, designations, people, onChanged }) {
+  const [name, setName] = useState(kind.label(item));
+  const [base, setBase] = useState(item.base_role || '');
+  const [dept, setDept] = useState(item.department ? String(item.department) : '');
+  const [busy, setBusy] = useState(false);
+  const active = item.is_active !== false;
+  const current = people.filter((e) => e.employment_status === 'ACTIVE').length;
+  const changed = name.trim() !== kind.label(item)
+    || (tab === 'roles' && base !== item.base_role)
+    || (tab === 'designations' && dept !== (item.department ? String(item.department) : ''));
+
+  const run = async (fn, msg) => {
+    setBusy(true);
+    try { await fn(); ui.toast.success(msg); onChanged(); } catch (err) { ui.toast.error(err.message); } finally { setBusy(false); }
+  };
+  const save = async () => {
+    if (!name.trim()) { ui.toast.error(`Type the ${kind.what} name.`); return; }
+    const body = {};
+    if (name.trim() !== kind.label(item)) body[kind.field] = name.trim();
+    if (tab === 'designations' && dept !== (item.department ? String(item.department) : '')) body.department = dept || null;
+    if (tab === 'roles' && base !== item.base_role) {
+      const label = BASE_ROLES.find(([id]) => id === base)?.[1];
+      const ok = await ui.confirm({
+        title: `Change "${item.name}" to work like ${label}?`,
+        message: `${current} active person(s) with this role will get the access of ${label} at once (menus and what they can do).`,
+        confirmText: 'Yes, change it',
+      });
+      if (!ok) return;
+      body.base_role = base;
+    }
+    run(() => kind.update(item.id, body), 'Saved.');
+  };
+  const toggle = () => run(() => kind.update(item.id, { is_active: !active }),
+    active ? `"${kind.label(item)}" is hidden from the list.` : `"${kind.label(item)}" is shown again.`);
+  const remove = async () => {
+    if (people.length) {
+      ui.alert({ title: `Can't delete "${kind.label(item)}"`,
+        message: `${people.length} ${people.length === 1 ? 'person has' : 'people have'} this ${kind.what} (${people.slice(0, 5).map((e) => e.full_name).join(', ')}${people.length > 5 ? ', …' : ''}). Change them to another ${kind.what} first, or use "Hide from list" to keep their history.` });
+      return;
+    }
+    const linked = tab === 'departments' ? designations.filter((g) => String(g.department) === String(item.id)).map((g) => g.title) : [];
+    const ok = await ui.confirm({ title: `Delete "${kind.label(item)}"?`,
+      message: `Nobody has this ${kind.what}. It will be removed from the list for good.`
+        + (linked.length ? `\n\nThese designations belong to it and will become "Any department": ${linked.join(', ')}.` : ''),
+      confirmText: 'Delete', danger: true });
+    if (ok) run(() => kind.remove(item.id), `"${kind.label(item)}" deleted.`);
+  };
+
+  const cols = tab === 'departments' ? 'sm:grid-cols-[1fr_auto]' : 'sm:grid-cols-[1fr_1fr_auto]';
+  return (
+    <div className={`p-3 rounded-xl border ${active ? 'border-slate-200' : 'border-dashed border-slate-300 bg-slate-50'} space-y-2`}>
+      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
+        <span>{current} active person(s){people.length > current ? ` · ${people.length - current} former` : ''}{active ? '' : ' · Hidden'}</span>
+        <span className="flex items-center gap-3">
+          <button type="button" disabled={busy} onClick={toggle} className="font-semibold text-slate-600 hover:underline">{active ? 'Hide from list' : 'Show again'}</button>
+          <button type="button" disabled={busy} onClick={remove} className="font-semibold text-rose-600 hover:underline flex items-center gap-1"><Trash2 className="w-3 h-3" /> Delete</button>
+        </span>
+      </div>
+      <div className={`grid grid-cols-1 ${cols} gap-2 items-center`}>
+        <input className={inputCls} value={name} onChange={(e) => setName(e.target.value)} aria-label={`${kind.what} name`} />
+        {tab === 'roles' && (
+          <select className={inputCls} value={base} onChange={(e) => setBase(e.target.value)} aria-label="Works like">
+            {BASE_ROLES.map(([id, label]) => <option key={id} value={id}>Works like {label}</option>)}
+          </select>
+        )}
+        {tab === 'designations' && (
+          <select className={inputCls} value={dept} onChange={(e) => setDept(e.target.value)} aria-label="Department">
+            <option value="">Any department</option>
+            {departments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+          </select>
+        )}
+        <button type="button" disabled={!changed || busy} onClick={save} className="px-3 py-2 rounded-lg text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-40">Save</button>
       </div>
     </div>
   );

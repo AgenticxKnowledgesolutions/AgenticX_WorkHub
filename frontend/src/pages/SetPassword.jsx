@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import AgenticXLogo from '../components/AgenticXLogo';
 import { api } from '../services/api';
-import { Lock, CheckCircle2, AlertTriangle } from 'lucide-react';
+import { Lock, CheckCircle2, AlertTriangle, Eye, EyeOff } from 'lucide-react';
 
 // Opened from the "set your password" link in the welcome email: /set-password?uid=...&token=...
 export default function SetPassword() {
@@ -9,6 +9,7 @@ export default function SetPassword() {
   const uid = params.get('uid') || '';
   const token = params.get('token') || '';
   const [password, setPassword] = useState('');
+  const [show, setShow] = useState({ pw: false, confirm: false });   // eye icon (owner, 21 Dec 2026)
   const [confirm, setConfirm] = useState('');
   const [error, setError] = useState(null);
   const [done, setDone] = useState(null);
@@ -58,13 +59,21 @@ export default function SetPassword() {
             </div>
             <div className="relative">
               <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input type="password" autoComplete="new-password" placeholder="New password" value={password} onChange={(e) => setPassword(e.target.value)}
-                className="w-full pl-9 pr-3 py-2.5 text-sm border border-slate-200 rounded-xl focus:ring-2 focus:ring-blue-500" />
+              <input type={show.pw ? 'text' : 'password'} autoComplete="new-password" placeholder="New password" value={password} onChange={(e) => setPassword(e.target.value)}
+                className="w-full pl-9 pr-10 py-2.5 text-sm border border-slate-200 rounded-xl focus:ring-2 focus:ring-blue-500" />
+              <button type="button" onClick={() => setShow((s) => ({ ...s, pw: !s.pw }))} aria-label={show.pw ? 'Hide password' : 'Show password'}
+                title={show.pw ? 'Hide password' : 'Show password'} className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100">
+                {show.pw ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              </button>
             </div>
             <div className="relative">
               <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input type="password" autoComplete="new-password" placeholder="Confirm new password" value={confirm} onChange={(e) => setConfirm(e.target.value)}
-                className="w-full pl-9 pr-3 py-2.5 text-sm border border-slate-200 rounded-xl focus:ring-2 focus:ring-blue-500" />
+              <input type={show.confirm ? 'text' : 'password'} autoComplete="new-password" placeholder="Confirm new password" value={confirm} onChange={(e) => setConfirm(e.target.value)}
+                className="w-full pl-9 pr-10 py-2.5 text-sm border border-slate-200 rounded-xl focus:ring-2 focus:ring-blue-500" />
+              <button type="button" onClick={() => setShow((s) => ({ ...s, confirm: !s.confirm }))} aria-label={show.confirm ? 'Hide password' : 'Show password'}
+                title={show.confirm ? 'Hide password' : 'Show password'} className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100">
+                {show.confirm ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              </button>
             </div>
             {error && <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs font-semibold text-rose-700">{error}</div>}
             <button type="submit" disabled={loading} className="w-full py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold disabled:opacity-60">

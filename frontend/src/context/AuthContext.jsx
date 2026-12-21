@@ -57,7 +57,9 @@ export function AuthProvider({ children }) {
 
     if (!resp.ok) {
       const err = await resp.json().catch(() => ({}));
-      throw new Error(err.detail || 'Invalid email or password');
+      const e = new Error(err.detail || 'Invalid email or password');
+      e.retryAfter = err.retry_after || 0;   // seconds left on a login lock (owner, 21 Dec 2026)
+      throw e;
     }
 
     const data = await resp.json();

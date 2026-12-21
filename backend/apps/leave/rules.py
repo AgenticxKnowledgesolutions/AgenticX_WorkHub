@@ -128,6 +128,27 @@ def comp_plan(employee, year, statuses=('APPROVED', 'PENDING'), exclude_id=None,
     return months, problem
 
 
+def active_dates(lv):
+    """The dates a leave request still covers: its dates minus any revoked (given back) days."""
+    revoked = set(lv.revoked_dates or [])
+    out, d = set(), lv.start_date
+    while d <= lv.end_date:
+        if d.isoformat() not in revoked:
+            out.add(d)
+        d += timedelta(days=1)
+    return out
+
+
+WFH_NOTICE_MINUTES = 30   # owner, 18 Dec 2026: WFH for today must be applied 30 min before the start time
+
+
+def wfh_today_deadline(employee):
+    """Latest time WFH for today can be applied: the person's start time minus 30 minutes."""
+    from datetime import datetime, time
+    start = getattr(employee, 'work_start', None) or time(9, 30)
+    return (datetime.combine(date.today(), start) - timedelta(minutes=WFH_NOTICE_MINUTES)).time()
+
+
 def week_of(d):
     monday = d - timedelta(days=d.weekday())
     return monday, monday + timedelta(days=6)

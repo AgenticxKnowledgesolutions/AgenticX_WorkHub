@@ -23,6 +23,16 @@ export default function Navbar({ onOpenCheckInModal, onOpenMenu }) {
   const [pwForm, setPwForm] = useState(null); // { current, next, confirm }
   const [pwSaving, setPwSaving] = useState(false);
   const [showPw, setShowPw] = useState(false);
+  // 5 wrong current passwords -> 10 minutes' pause with the time left (owner, 21 Dec 2026).
+  const [pwLockUntil, setPwLockUntil] = useState(0);
+  const [pwNow, setPwNow] = useState(Date.now());
+  const pwLeft = Math.max(0, Math.ceil((pwLockUntil - pwNow) / 1000));
+  useEffect(() => {
+    if (!pwLockUntil) return undefined;
+    const t = setInterval(() => { setPwNow(Date.now()); if (Date.now() >= pwLockUntil) setPwLockUntil(0); }, 1000);
+    return () => clearInterval(t);
+  }, [pwLockUntil]);
+  const pwMmss = `${Math.floor(pwLeft / 60)}:${String(pwLeft % 60).padStart(2, '0')}`;
 
   const savePassword = async (e) => {
     e.preventDefault();
@@ -35,7 +45,8 @@ export default function Navbar({ onOpenCheckInModal, onOpenMenu }) {
       setPwForm(null);
       ui.toast.success('Password changed. Other devices have been logged out.');
     } catch (err) {
-      ui.toast.error(err.message);
+      if (err.retryAfter) { setPwLockUntil(Date.now() + err.retryAfter * 1000); setPwNow(Date.now()); }
+      else ui.toast.error(err.message);
     } finally {
       setPwSaving(false);
     }
@@ -67,10 +78,10 @@ export default function Navbar({ onOpenCheckInModal, onOpenMenu }) {
       <div className="w-full flex items-center justify-between gap-2 sm:gap-4">
         {/* Left: menu button (phones/tablets), date/time, check-in */}
         <div className="flex items-center gap-2 sm:gap-4 min-w-0">
-          <button onClick={onOpenMenu} className="lg:hidden p-2 -ml-1 rounded-lg text-slate-600 hover:bg-slate-100" title="Menu" aria-label="Open menu">
+          <button onClick={onOpenMenu} className="xl:hidden p-2 -ml-1 rounded-lg text-slate-600 hover:bg-slate-100" title="Menu" aria-label="Open menu">
             <Menu className="w-5 h-5" />
           </button>
-          <div className="hidden md:flex items-center gap-2 px-3 py-1.5 rounded-lg bg-slate-100 text-slate-700 text-xs font-medium border border-slate-200/80">
+          <div className="hidden xl:flex items-center gap-2 px-3 py-1.5 rounded-lg bg-slate-100 text-slate-700 text-xs font-medium border border-slate-200/80 whitespace-nowrap">
             <Calendar className="w-3.5 h-3.5 text-blue-600" />
             <span>{formattedDate}</span>
             <span className="text-slate-300">|</span>
@@ -82,7 +93,7 @@ export default function Navbar({ onOpenCheckInModal, onOpenMenu }) {
           <button
             onClick={onOpenCheckInModal}
             title="Check in / check out"
-            className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all ${
+            className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all whitespace-nowrap flex-shrink-0 ${
               checkedOut ? 'bg-slate-50 text-slate-600 border-slate-300 hover:bg-slate-100'
                 : checkedIn ? 'bg-emerald-50 text-emerald-700 border-emerald-300 hover:bg-emerald-100'
                   : 'bg-amber-50 text-amber-700 border-amber-300 hover:bg-amber-100'
@@ -101,7 +112,7 @@ export default function Navbar({ onOpenCheckInModal, onOpenMenu }) {
         {/* Right: Authenticated Role Badge (Read-Only), Notifications & Profile */}
         <div className="flex items-center gap-1.5 sm:gap-3">
           {/* Authenticated Secure Role Badge (Read-only, non-switchable) */}
-          <div className="hidden sm:flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-blue-50 text-blue-800 border border-blue-200 shadow-xs">
+          <div className="hidden xl:flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-blue-50 text-blue-800 border border-blue-200 shadow-xs whitespace-nowrap">
             <ShieldCheck className="w-3.5 h-3.5 text-blue-600" />
             <span className="capitalize">{user?.role}</span>
           </div>
@@ -114,9 +125,9 @@ export default function Navbar({ onOpenCheckInModal, onOpenMenu }) {
             <div className="w-8 h-8 rounded-full bg-gradient-to-tr from-blue-700 via-blue-600 to-cyan-500 text-white flex items-center justify-center font-bold text-xs shadow-sm">
               {user?.name ? user.name[0] : 'A'}
             </div>
-            <div className="hidden md:flex flex-col text-left">
-              <span className="text-xs font-bold text-slate-900 leading-tight">{user?.name}</span>
-              <span className="text-[10px] text-slate-500 leading-tight">{user?.designation}</span>
+            <div className="hidden md:flex flex-col text-left min-w-0 max-w-[180px]">
+              <span className="text-xs font-bold text-slate-900 leading-tight truncate">{user?.name}</span>
+              <span className="text-[10px] text-slate-500 leading-tight truncate">{user?.designation}</span>
             </div>
             <button
               onClick={() => { setShowPw(false); setPwForm({ current: '', next: '', confirm: '' }); }}
@@ -153,9 +164,15 @@ export default function Navbar({ onOpenCheckInModal, onOpenMenu }) {
               </div>
             ))}
             <p className="text-[11px] text-slate-500">Avoid common words, your name, or only numbers.</p>
+            {pwLeft > 0 && (
+              <div role="alert" className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-800">
+                <span className="font-bold">Too many wrong current passwords.</span> Try again in{' '}
+                <span className="font-mono font-bold text-amber-900">{pwMmss}</span>, or sign out and use "Forgot password?".
+              </div>
+            )}
             <div className="flex justify-end gap-2 pt-2">
               <button type="button" onClick={() => setPwForm(null)} className="px-4 py-2 text-xs font-bold rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-100">Cancel</button>
-              <button type="submit" disabled={pwSaving} className="px-4 py-2 text-xs font-bold rounded-lg bg-blue-600 hover:bg-blue-700 text-white disabled:opacity-60">{pwSaving ? 'Saving…' : 'Change Password'}</button>
+              <button type="submit" disabled={pwSaving || pwLeft > 0} className="px-4 py-2 text-xs font-bold rounded-lg bg-blue-600 hover:bg-blue-700 text-white disabled:opacity-60">{pwLeft > 0 ? `Try again in ${pwMmss}` : pwSaving ? 'Saving…' : 'Change Password'}</button>
             </div>
           </form>
         )}

@@ -65,6 +65,26 @@ class LogicGapTest(TestCase):
             no_checkin.mark_no_checkin(now=timezone.make_aware(datetime.combine(mon + timedelta(days=1), time(1, 0))), force=True)
         self.assertFalse(LeaveRequest.objects.filter(auto_marked=True, start_date=mon).exists())
 
+    def test_holiday_inside_wfh_changes_its_day_count(self):
+        """21 Dec 2026 gap fix: a holiday added or removed inside a WFH request changes its number of days."""
+        from apps.leave.models import WFHRequest
+        mon = next_weekday(TODAY, 0)
+        emp = self.emps['intern']
+        w = WFHRequest.objects.create(employee=emp, start_date=mon, end_date=mon + timedelta(days=2), total_days=3,
+                                      reason='x', status='APPROVED')
+        one = WFHRequest.objects.create(employee=self.emps['trainer'], start_date=mon + timedelta(days=1),
+                                        end_date=mon + timedelta(days=1), total_days=1, reason='x', status='PENDING')
+        r = self.client.post('/api/v1/attendance-mgmt/holidays/', {'date': str(mon + timedelta(days=1)), 'name': 'Festival'},
+                             content_type='application/json', **self.auth('admin'))
+        self.assertEqual(r.status_code, 201, r.content)
+        w.refresh_from_db(); one.refresh_from_db()
+        self.assertEqual(w.total_days, 2)
+        self.assertEqual(one.status, 'CANCELLED')
+        h = Holiday.objects.get(date=mon + timedelta(days=1))
+        self.assertEqual(self.client.delete(f'/api/v1/attendance-mgmt/holidays/{h.id}/', **self.auth('admin')).status_code, 204)
+        w.refresh_from_db()
+        self.assertEqual(w.total_days, 3)
+
     def test_holiday_added_later_removes_auto_lop(self):
         mon = next_weekday(TODAY, 0)
         with mock.patch.object(no_checkin, 'START_DATE', mon):

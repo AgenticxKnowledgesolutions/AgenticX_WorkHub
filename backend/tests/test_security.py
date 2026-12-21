@@ -26,14 +26,62 @@ class SecurityTest(TestCase):
         return self.client.post('/api/v1/auth/login/', {'email': email, 'password': pw}, content_type='application/json')
 
     def test_login_locks_after_five_wrong_passwords(self):
-        for _ in range(5):
+        for _ in range(4):
             self.assertEqual(self.login('s@agenticx.co.in', 'nope').status_code, 401)
+        r = self.login('s@agenticx.co.in', 'nope')             # the 5th locks it and says how long (owner, 21 Dec 2026)
+        self.assertEqual(r.status_code, 429)
+        self.assertTrue(590 <= r.json()['retry_after'] <= 600)
+        self.assertIn('10 min', r.json()['detail'])
         r = self.login('s@agenticx.co.in', PASSWORD)          # even the right password waits now
         self.assertEqual(r.status_code, 429)
+        self.assertEqual(r.json()['code'], 'login_locked')
         self.assertTrue(Notification.objects.filter(recipient=self.director, category='SECURITY').exists())
         self.assertEqual(self.login('d@agenticx.co.in', PASSWORD).status_code, 200)   # others unaffected
         cache.clear()
         self.assertEqual(self.login('s@agenticx.co.in', PASSWORD).status_code, 200)
+
+    def test_lock_gaps_21_dec(self):
+        """21 Dec 2026 "fix all gap": a new password from the email link ends the pause; the Admin and the
+        Director are told (the Admin's own pause only to the Admin); change-password has the same pause."""
+        from django.contrib.auth.tokens import default_token_generator
+        from django.utils.encoding import force_bytes
+        from django.utils.http import urlsafe_base64_encode
+        admin = User.objects.create_user(username='a', email='a@agenticx.co.in', password=PASSWORD, role='admin')
+        for _ in range(5):
+            self.login('s@agenticx.co.in', 'nope')
+        self.assertEqual(self.login('s@agenticx.co.in', PASSWORD).status_code, 429)
+        self.assertTrue(Notification.objects.filter(recipient=admin, category='SECURITY').exists())
+        self.assertTrue(Notification.objects.filter(recipient=self.director, category='SECURITY').exists())
+        uid = urlsafe_base64_encode(force_bytes(self.staff.pk))
+        r = self.client.post('/api/v1/auth/set-password/', {'uid': uid, 'token': default_token_generator.make_token(self.staff),
+                             'password': 'Kollam#Office7'}, content_type='application/json')
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(self.login('s@agenticx.co.in', 'Kollam#Office7').status_code, 200)   # pause ended
+        # the Admin's own pause: only the Admin hears about it
+        Notification.objects.all().delete()
+        for _ in range(5):
+            self.login('a@agenticx.co.in', 'nope')
+        self.assertTrue(Notification.objects.filter(recipient=admin, category='SECURITY').exists())
+        self.assertFalse(Notification.objects.filter(recipient=self.director).exists())
+        # change password: 5 wrong current passwords -> paused, even with the right one
+        tok = self.login('d@agenticx.co.in', PASSWORD).json()['token']
+        h = {'HTTP_AUTHORIZATION': f'Token {tok}'}
+        change = lambda cur: self.client.post('/api/v1/auth/change-password/', {'current_password': cur, 'new_password': 'Fresh#Pass2027'},
+                                              content_type='application/json', **h)
+        for _ in range(4):
+            self.assertEqual(change('nope').status_code, 400)
+        r = change('nope')
+        self.assertEqual(r.status_code, 429)
+        self.assertTrue(r.json()['retry_after'] > 500)
+        self.assertEqual(change(PASSWORD).status_code, 429)
+        cache.clear()
+        self.assertEqual(change(PASSWORD).status_code, 200)
+
+    def test_office_connection_allows_more_tries(self):
+        """21 Dec 2026: many people mistyping on the office connection don't pause everyone (50, was 20)."""
+        for i in range(30):
+            self.login(f'typo{i}@agenticx.co.in', 'nope')
+        self.assertEqual(self.login('d@agenticx.co.in', PASSWORD).status_code, 200)
 
     def test_same_message_for_unknown_email_and_unset_password(self):
         User.objects.create_user(username='n', email='n@agenticx.co.in', password=None, role='intern')

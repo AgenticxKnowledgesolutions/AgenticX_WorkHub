@@ -310,6 +310,11 @@ class LeaveRequestViewSet(viewsets.ModelViewSet):
             raise ValidationError({'detail': 'Leave cannot be applied for a past date. Choose today or a later date.'})
         if end < start:
             raise ValidationError({'detail': '"To date" cannot be before "From date".'})
+        if (start == timezone.localdate() and not data.get('half_day')
+                and AttendanceRecord.objects.filter(employee=employee, date=start, check_in_time__isnull=False).exists()):
+            # Owner, 18 Dec 2026: someone who checked in today is working today; only a half day can be taken.
+            raise ValidationError({'detail': 'You have already checked in today, so a full-day leave cannot start today. '
+                                             'Apply for a half day (afternoon) for today, or start the leave tomorrow.'})
         if start.year != end.year:
             raise ValidationError({'detail': 'A leave request cannot cross into the next year. Please apply separately.'})
 
@@ -329,8 +334,16 @@ class LeaveRequestViewSet(viewsets.ModelViewSet):
         # The other half of the same day is allowed (morning + afternoon).
         if half:
             overlapping = overlapping.exclude(half_day__in=[h for h in ('FIRST', 'SECOND') if h != half])
-        if overlapping.exists():
+        # Owner, 18 Dec 2026: revoked (given back) days are free again and can be applied for.
+        if any(rules.active_dates(lv) & set(days) for lv in overlapping):
             raise ValidationError({'detail': 'You already have a pending or approved leave on some of these dates.'})
+        # Owner, 21 Dec 2026: the same rule both ways; work from home already refuses leave days.
+        wfh_clash = WFHRequest.objects.filter(employee=employee, status__in=['PENDING', 'APPROVED'],
+                                              start_date__lte=end, end_date__gte=start).order_by('start_date').first()
+        if wfh_clash:
+            when = f'{wfh_clash.start_date:%d %b}' + (f' to {wfh_clash.end_date:%d %b}' if wfh_clash.end_date != wfh_clash.start_date else '')
+            raise ValidationError({'detail': f'You have a work-from-home request for {when}. Cancel it first on the Leave page '
+                                             '(Work from home tab), then apply for leave.', 'code': 'wfh_on_leave_days'})
 
         if not leave_type.is_active:
             raise ValidationError({'detail': f'{leave_type.name} can no longer be applied for.'})
@@ -618,6 +631,12 @@ class CompOffViewSet(viewsets.ModelViewSet):
         instance.delete()
 
 
+def _wfh_days_worked(wfh):
+    """Attendance records in this request's dates where the person already checked in from home."""
+    return list(AttendanceRecord.objects.filter(employee=wfh.employee, date__gte=wfh.start_date, date__lte=wfh.end_date,
+                                                status='WFH', check_in_time__isnull=False).order_by('date'))
+
+
 class WFHRequestViewSet(viewsets.ModelViewSet):
     """Work from home (owner, 1 Dec 2026): apply in advance or on the day (no weekly limit since 16 Dec 2026),
     approved by Director/Admin (never their own). Everyone sees only their own; Director/Admin see all."""
@@ -645,18 +664,30 @@ class WFHRequestViewSet(viewsets.ModelViewSet):
         start, end = data['start_date'], data['end_date']
         if not (data.get('reason') or '').strip():
             raise ValidationError({'detail': 'Please give a reason for working from home.'})
-        if start < timezone.localdate():
+        today = timezone.localdate()
+        if start < today:
             raise ValidationError({'detail': 'Work from home can be applied for today or later dates only.'})
         if end < start:
             raise ValidationError({'detail': '"To date" cannot be before "From date".'})
+        if start == today:
+            # Owner, 18 Dec 2026: WFH for today only before the day starts, never after checking in or out.
+            if AttendanceRecord.objects.filter(employee=employee, date=today, check_in_time__isnull=False).exists():
+                raise ValidationError({'detail': 'You have already checked in today, so work from home cannot be applied '
+                                                 'for today. Choose tomorrow or a later date.', 'code': 'wfh_after_check_in'})
+            from apps.attendance.views import is_free_role
+            deadline = rules.wfh_today_deadline(employee)
+            if not is_free_role(employee) and timezone.localtime().time() > deadline:
+                raise ValidationError({'detail': f'Work from home for today must be applied at least {rules.WFH_NOTICE_MINUTES} '
+                                                 f'minutes before your start time (by {ampm(deadline)}). It is too late for today; '
+                                                 'choose tomorrow or a later date.', 'code': 'wfh_too_late'})
         days = working_days(start, end)
         if not days:
             raise ValidationError({'detail': 'The selected dates have no working days (Sunday and holidays are off).'})
         if WFHRequest.objects.filter(employee=employee, status__in=['PENDING', 'APPROVED'],
                                      start_date__lte=end, end_date__gte=start).exists():
             raise ValidationError({'detail': 'You already have a work-from-home request on some of these dates.'})
-        if LeaveRequest.objects.filter(employee=employee, status__in=['PENDING', 'APPROVED'],
-                                       start_date__lte=end, end_date__gte=start).exists():
+        if any(rules.active_dates(lv) & set(days) for lv in LeaveRequest.objects.filter(
+                employee=employee, status__in=['PENDING', 'APPROVED'], start_date__lte=end, end_date__gte=start)):
             raise ValidationError({'detail': 'You have leave on some of these dates.'})
         problem = rules.wfh_problem(employee, days)
         if problem:
@@ -688,11 +719,24 @@ class WFHRequestViewSet(viewsets.ModelViewSet):
             wfh.reviewed_by = request.user
             wfh.review_remarks = remarks or ('Approved' if approve else '')
             wfh.save()
+            worked = [] if approve else _wfh_days_worked(wfh)
+            if worked:
+                # Owner, 18 Dec 2026: rejected after they already checked in from home. The day stays as worked
+                # from home (they did work), with a note so the Director/Admin can correct it if needed.
+                stamp = f"{timezone.localtime():%d %b %Y} {ampm(timezone.localtime())}"
+                who = request.user.get_full_name() or request.user.email
+                for rec in worked:
+                    rec.correction_notes = (f'{rec.correction_notes}\n[{stamp}] {who}: work-from-home request rejected '
+                                            f'after checking in from home. Reason: {wfh.review_remarks}').strip()
+                    rec.save(update_fields=['correction_notes'])
         from apps.notifications.services import notify
         when = f'{wfh.start_date:%d %b}' + (f' to {wfh.end_date:%d %b}' if wfh.end_date != wfh.start_date else '')
         notify([wfh.employee], f'Work from home {"approved" if approve else "not approved"}', f'{when}. {wfh.review_remarks}',
                'LEAVE', '/leave?tab=wfh', 'SUCCESS' if approve else 'WARNING')
-        return Response(WFHRequestSerializer(wfh).data)
+        data = WFHRequestSerializer(wfh).data
+        if worked:
+            data['worked_days'] = [f'{r.date:%a %d %b}' for r in worked]
+        return Response(data)
 
     @action(detail=True, methods=['post'], url_path='approve', permission_classes=[IsDirectorOrAdmin])
     def approve(self, request, pk=None):
@@ -709,6 +753,19 @@ class WFHRequestViewSet(viewsets.ModelViewSet):
             raise PermissionDenied('You can only cancel your own request.')
         if wfh.status not in ('PENDING', 'APPROVED') or wfh.end_date < timezone.localdate():
             raise ValidationError({'detail': 'Only a pending or upcoming request can be cancelled.'})
+        if _wfh_days_worked(wfh):
+            # Owner, 18 Dec 2026: days already worked from home can't be taken back. Owner, 21 Dec 2026: the days
+            # still ahead can be cancelled (so leave can be applied on them); the request then ends today.
+            today = timezone.localdate()
+            if wfh.end_date <= today:
+                raise ValidationError({'detail': 'You have already checked in from home under this request, so it cannot be '
+                                                 'cancelled. Ask the Director or Admin if a change is needed.'})
+            wfh.end_date = today
+            wfh.total_days = len(working_days(wfh.start_date, today))
+            wfh.save()
+            data = WFHRequestSerializer(wfh).data
+            data['detail'] = f'The days after today are cancelled. Work from home until {today:%d %b} stays, as you already used it.'
+            return Response(data)
         wfh.status = 'CANCELLED'
         wfh.save()
         return Response(WFHRequestSerializer(wfh).data)

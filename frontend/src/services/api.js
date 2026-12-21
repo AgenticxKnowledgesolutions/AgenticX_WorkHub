@@ -45,6 +45,7 @@ async function request(endpoint, options = {}) {
       const e = new Error(msg || `Request failed (${res.status})`);
       e.code = err && (Array.isArray(err.code) ? err.code[0] : err.code); // e.g. 'outside_office', 'cl_insufficient'
       e.status = res.status;
+      e.retryAfter = (err && err.retry_after) || 0;   // seconds left on a pause (21 Dec 2026)
       throw e;
     }
 
@@ -69,6 +70,11 @@ export const api = {
   updateCustomRole: (id, data) => request(`/org/custom-roles/${id}/`, { method: 'PATCH', body: JSON.stringify(data) }),
   createDesignation: (data) => request('/org/designations/', { method: 'POST', body: JSON.stringify(data) }),
   createDepartment: (data) => request('/org/departments/', { method: 'POST', body: JSON.stringify(data) }),
+  updateDepartment: (id, data) => request(`/org/departments/${id}/`, { method: 'PATCH', body: JSON.stringify(data) }),
+  deleteDepartment: (id) => request(`/org/departments/${id}/`, { method: 'DELETE' }),
+  updateDesignation: (id, data) => request(`/org/designations/${id}/`, { method: 'PATCH', body: JSON.stringify(data) }),
+  deleteDesignation: (id) => request(`/org/designations/${id}/`, { method: 'DELETE' }),
+  deleteCustomRole: (id) => request(`/org/custom-roles/${id}/`, { method: 'DELETE' }),
   createEmployee: (data) => request('/org/employees/', { method: 'POST', body: JSON.stringify(data) }),
   updateEmployee: (id, data) => request(`/org/employees/${id}/`, { method: 'PATCH', body: JSON.stringify(data) }),
   getNextEmployeeId: () => request('/org/employees/next-id/'),

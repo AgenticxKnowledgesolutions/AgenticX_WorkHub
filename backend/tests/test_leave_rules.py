@@ -259,12 +259,95 @@ class LeaveRulesTest(TestCase):
         if today.weekday() == 6:
             return
         url = '/api/v1/attendance-mgmt/records/check-in/'
+        from datetime import time
+        from unittest import mock
         r = self.client.post(url, {'is_wfh': True}, content_type='application/json', **self.auth('trainer'))
         self.assertEqual(r.json().get('code'), 'wfh_not_requested')
-        self.assertEqual(self.wfh(today, role='trainer').status_code, 201)   # applied the same day
+        with mock.patch('apps.leave.rules.wfh_today_deadline', return_value=time(23, 59, 59)):
+            self.assertEqual(self.wfh(today, role='trainer').status_code, 201)   # applied in time the same day
         r = self.client.post(url, {'is_wfh': True}, content_type='application/json', **self.auth('trainer'))
         self.assertEqual(r.status_code, 200, r.content)
         self.assertEqual(r.json()['status'], 'WFH')
+
+    def test_wfh_today_timing_and_after_check_in(self):
+        """Owner, 18 Dec 2026: WFH for today only up to 30 min before the start time and never after checking in;
+        a used request can't be cancelled; rejecting after a WFH check-in leaves a note; no full-day leave after check-in."""
+        from datetime import time
+        from unittest import mock
+        from apps.attendance.models import AttendanceRecord
+        from apps.leave import rules
+        today = timezone.localdate()
+        if today.weekday() == 6:
+            return
+        self.assertEqual(rules.wfh_today_deadline(self.emps['intern']), time(9, 0))   # default 9:30 start
+        with mock.patch('apps.leave.rules.wfh_today_deadline', return_value=time(0, 0, 1)):
+            r = self.wfh(today)
+            self.assertEqual(r.status_code, 400)
+            self.assertEqual(r.json().get('code'), 'wfh_too_late')
+            self.assertEqual(self.wfh(today, role='director').status_code, 201)   # Director/Admin: no time rule
+        with mock.patch('apps.leave.rules.wfh_today_deadline', return_value=time(23, 59, 59)):
+            wid = self.wfh(today).json()['id']
+            url = '/api/v1/attendance-mgmt/records/check-in/'
+            self.assertEqual(self.client.post(url, {'is_wfh': True}, content_type='application/json', **self.auth('intern')).status_code, 200)
+            # used today: can't be cancelled
+            r = self.client.post(f'/api/v1/leave-mgmt/wfh/{wid}/cancel/', {}, content_type='application/json', **self.auth('intern'))
+            self.assertEqual(r.status_code, 400)
+            # rejected after check-in: attendance stays WFH with a note
+            r = self.client.post(f'/api/v1/leave-mgmt/wfh/{wid}/reject/', {'remarks': 'Needed in office'},
+                                 content_type='application/json', **self.auth('admin'))
+            self.assertEqual(r.status_code, 200, r.content)
+            self.assertEqual(len(r.json()['worked_days']), 1)
+            rec = AttendanceRecord.objects.get(employee=self.emps['intern'], date=today)
+            self.assertEqual(rec.status, 'WFH')
+            self.assertIn('rejected after checking in', rec.correction_notes)
+            # trainer checks in at office, then tries WFH / full-day leave for today
+            self.client.post(url, {'is_wfh': False}, content_type='application/json', **self.auth('trainer'))
+            r = self.wfh(today, role='trainer')
+            self.assertEqual(r.json().get('code'), 'wfh_after_check_in')
+        self.assertEqual(self.apply(today, role='trainer').status_code, 400)
+        r = self.client.post('/api/v1/leave-mgmt/requests/', {'leave_type': self.cl.id, 'start_date': str(today), 'end_date': str(today),
+                                                              'reason': 'Going home', 'half_day': 'SECOND'},
+                             content_type='application/json', **self.auth('trainer'))
+        self.assertNotIn('already checked in', r.content.decode())   # an afternoon half day is still fine
+        info = self.client.get('/api/v1/attendance-mgmt/records/today/', **self.auth('trainer')).json()['wfh']
+        self.assertFalse(info['can_apply_today'])
+
+    def test_revoked_days_can_be_applied_again(self):
+        """Owner, 18 Dec 2026: leave 3 days, 2 revoked -> those 2 days can be applied for again (or WFH)."""
+        d1, d2, d3, d4 = self.workdays(3, 4)
+        r = self.apply(d1, d3, role='trainer')
+        self.assertEqual(r.status_code, 201, r.content)
+        lid = r.json()['id']
+        ok = self.client.post(f'/api/v1/leave-mgmt/requests/{lid}/approve/', {}, content_type='application/json', **self.auth('director'))
+        self.assertEqual(ok.status_code, 200, ok.content)
+        rv = self.client.post(f'/api/v1/leave-mgmt/requests/{lid}/revoke/', {'dates': [str(d2), str(d3)], 'reason': 'Came in'},
+                              content_type='application/json', **self.auth('director'))
+        self.assertEqual(rv.status_code, 200, rv.content)
+        self.assertEqual(self.apply(d1, role='trainer').status_code, 400)          # still on leave that day
+        self.assertEqual(self.apply(d2, d3, role='trainer').status_code, 201)      # revoked days are free again
+        self.assertEqual(self.wfh(d1, role='trainer').status_code, 400)
+
+    def test_no_leave_on_wfh_days_and_partial_wfh_cancel(self):
+        """Owner, 21 Dec 2026: leave is refused on a work-from-home day; a WFH request already used
+        can still cancel its days ahead, so leave can then be applied."""
+        d1, d2, d3 = self.workdays(3, 3)
+        self.assertEqual(self.wfh(d1, d3, role='trainer').status_code, 201)
+        r = self.apply(d2, role='trainer')
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(r.json().get('code'), 'wfh_on_leave_days')
+        # partly used request: only the days after today are cancelled
+        from unittest import mock
+        from apps.attendance.models import AttendanceRecord
+        from apps.leave.models import WFHRequest
+        from datetime import time
+        w = WFHRequest.objects.get(employee=self.emps['trainer'])
+        AttendanceRecord.objects.create(employee=self.emps['trainer'], date=d1, status='WFH', check_in_time=time(9, 30))
+        with mock.patch('django.utils.timezone.localdate', return_value=d1):
+            r = self.client.post(f'/api/v1/leave-mgmt/wfh/{w.id}/cancel/', {}, content_type='application/json', **self.auth('trainer'))
+        self.assertEqual(r.status_code, 200, r.content)
+        w.refresh_from_db()
+        self.assertEqual((w.status, w.end_date), ('PENDING', d1))
+        self.assertEqual(self.apply(d2, role='trainer').status_code, 201)
 
     def test_wfh_no_past_dates(self):
         self.assertEqual(self.wfh(timezone.localdate() - timedelta(days=2)).status_code, 400)

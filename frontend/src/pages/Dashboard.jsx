@@ -295,7 +295,7 @@ export default function Dashboard() {
                 {classesToday.slice(0, 6).map((cls) => (
                   <div key={cls.id} className="p-3 rounded-xl border border-slate-200 bg-slate-50/60 flex items-center justify-between gap-4">
                     <div className="flex items-center gap-3 min-w-0">
-                      <div className="w-12 h-10 rounded-lg bg-blue-100 text-blue-700 flex items-center justify-center font-mono text-[11px] font-bold flex-shrink-0">{ampm(cls.start_time)}</div>
+                      <div className="min-w-[4.5rem] px-1.5 h-10 rounded-lg bg-blue-100 text-blue-700 flex items-center justify-center font-mono text-[11px] font-bold flex-shrink-0 whitespace-nowrap">{ampm(cls.start_time)}</div>
                       <div className="min-w-0">
                         <div className="text-xs font-bold text-slate-800 truncate">{cls.batch_name} <span className="font-normal text-slate-500">• {cls.course_title}</span></div>
                         <p className="text-xs text-slate-600 truncate">{cls.topic}</p>
@@ -440,7 +440,7 @@ function LeadDashboard({ user, role, ov, tasks, classes, classProblems, loading 
             <ul className="divide-y divide-slate-100">
               {classes.slice(0, 6).map((c) => (
                 <li key={c.id} className="px-5 py-2.5 flex items-center gap-3 text-xs">
-                  <span className="font-mono font-bold text-slate-700 w-11 shrink-0">{ampm(c.start_time)}</span>
+                  <span className="font-mono font-bold text-slate-700 w-[4.5rem] shrink-0 whitespace-nowrap">{ampm(c.start_time)}</span>
                   <span className="min-w-0 flex-1"><span className="font-semibold text-slate-900 block truncate">{c.batch_name}</span>
                     <span className="text-slate-500 block truncate">{c.substitute_trainer_name ? `${c.substitute_trainer_name} (sub)` : c.trainer_name}{(c.classroom || c.batch_venue) ? ` • ${c.classroom || c.batch_venue}` : ''}</span></span>
                   {c.status === 'COMPLETED' ? <span className="text-emerald-600 font-semibold shrink-0">✓ Done</span>

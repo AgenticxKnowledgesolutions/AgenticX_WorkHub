@@ -125,6 +125,23 @@ class EmployeeRulesTest(TestCase):
         ok = self.client.patch(url, {'phone': '9496222222'}, content_type='application/json', **self.auth('director'))
         self.assertNotEqual(ok.status_code, 400, ok.content)
 
+    def test_emergency_contact_cannot_be_the_employee(self):
+        # Own name (with a relation in brackets, other case) and own number (+91, spaces) are refused.
+        r = self.new_emp(emergency_contact_name='test  person (self)', emergency_contact_phone='+91 94960 00000')
+        self.assertEqual(r.status_code, 400)
+        self.assertIn('emergency_contact_name', r.json())
+        self.assertIn('emergency_contact_phone', r.json())
+        self.assertEqual(self.new_emp(emergency_contact_phone='9496000000').status_code, 400)
+        emp = self.new_emp().json()
+        url = f"/api/v1/org/employees/{emp['id']}/"
+        # Changing the employee's own phone to the emergency number is refused too.
+        bad = self.client.patch(url, {'phone': '9847012345'}, content_type='application/json', **self.auth('director'))
+        self.assertEqual(bad.status_code, 400)
+        self.assertIn('emergency_contact_phone', bad.json())
+        good = self.client.patch(url, {'emergency_contact_name': 'Anil (Father)', 'emergency_contact_phone': '9847099999'},
+                                 content_type='application/json', **self.auth('director'))
+        self.assertEqual(good.status_code, 200, good.content)
+
     def test_experience_certificate_upload_private(self):
         from django.core.files.uploadedfile import SimpleUploadedFile
         from django.test import override_settings
@@ -384,6 +401,69 @@ class EmployeeRulesTest(TestCase):
         emp_url = f"/api/v1/org/employees/{r.json()['id']}/"
         self.client.patch(emp_url, {'role': 'receptionist', 'custom_role': None}, content_type='application/json', **self.auth('director'))
         self.assertIn('Role: Receptionist', mail.outbox[-1].body)
+
+    def test_edit_and_delete_roles_departments_designations(self):
+        """Owner, 21 Dec 2026: added roles, departments and designations can be edited and deleted;
+        delete only when nobody has it; staff can't change them."""
+        h = lambda role: self.auth(role)
+        j = 'application/json'
+        # in use -> refused, with a hint
+        r = self.client.delete(f'/api/v1/org/departments/{self.dept.id}/', **h('director'))
+        self.assertEqual(r.status_code, 400)
+        self.assertIn('Hide from list', r.json()['detail'])
+        self.assertEqual(self.client.delete(f'/api/v1/org/designations/{self.desig.id}/', **h('admin')).status_code, 400)
+        # rename + hide
+        r = self.client.patch(f'/api/v1/org/departments/{self.dept.id}/', {'name': 'Training & Placement', 'is_active': False},
+                              content_type=j, **h('admin'))
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(Department.objects.get(pk=self.dept.id).name, 'Training & Placement')
+        # a hidden one can't be added again, and the message says how to bring it back
+        r = self.client.post('/api/v1/org/departments/', {'name': 'training & placement'}, content_type=j, **h('director'))
+        self.assertEqual(r.status_code, 400)
+        self.assertIn('hidden', str(r.json()))
+        # unused -> deleted (Director and Admin); staff refused
+        d2 = Department.objects.create(name='Spare', code='DEPT-SP')
+        g2 = Designation.objects.create(title='Spare job', code='DES-SP')
+        role = self.client.post('/api/v1/org/custom-roles/', {'name': 'Counsellor', 'base_role': 'receptionist'},
+                                content_type=j, **h('director')).json()
+        self.assertEqual(self.client.delete(f'/api/v1/org/departments/{d2.id}/', **h('intern')).status_code, 403)
+        self.assertEqual(self.client.delete(f'/api/v1/org/departments/{d2.id}/', **h('director')).status_code, 204)
+        self.assertEqual(self.client.delete(f'/api/v1/org/designations/{g2.id}/', **h('admin')).status_code, 204)
+        # a role someone holds can't be deleted; once free it can (department shown again: hidden ones aren't given out)
+        Department.objects.filter(pk=self.dept.pk).update(is_active=True)
+        emp = self.new_emp(role='receptionist', custom_role=role['id']).json()
+        self.assertEqual(self.client.delete(f"/api/v1/org/custom-roles/{role['id']}/", **h('director')).status_code, 400)
+        Employee.objects.filter(pk=emp['id']).update(custom_role=None)
+        self.assertEqual(self.client.delete(f"/api/v1/org/custom-roles/{role['id']}/", **h('director')).status_code, 204)
+
+    def test_hidden_items_and_designation_department(self):
+        """21 Dec 2026 gap fix: hidden roles/departments/designations aren't given to anyone new (people who
+        have one keep it), and a designation of one department isn't given in another."""
+        j = 'application/json'
+        other = Department.objects.create(name='Accounts', code='DEPT-ACC')
+        # designation of Training inside Accounts -> refused
+        r = self.new_emp(department=other.id)
+        self.assertEqual(r.status_code, 400)
+        self.assertIn('designation', r.json())
+        # "Any department" designation fits everywhere
+        anyjob = Designation.objects.create(title='Helper', code='DES-HLP')
+        self.assertEqual(self.new_emp(department=other.id, designation=anyjob.id).status_code, 201)
+        # hidden items: refused for new people
+        Department.objects.filter(pk=self.dept.pk).update(is_active=False)
+        r = self.new_emp(email='two@example.com', phone='9496000002')
+        self.assertEqual(r.status_code, 400)
+        self.assertIn('hidden', str(r.json()['department']))
+        cr = self.client.post('/api/v1/org/custom-roles/', {'name': 'Counsellor', 'base_role': 'receptionist'},
+                              content_type=j, **self.auth('director')).json()['id']
+        self.client.patch(f'/api/v1/org/custom-roles/{cr}/', {'is_active': False}, content_type=j, **self.auth('director'))
+        r = self.new_emp(email='three@example.com', department=other.id, designation=anyjob.id, custom_role=cr)
+        self.assertEqual(r.status_code, 400)
+        self.assertIn('role', r.json())
+        # someone who already has the hidden department keeps it when their form is saved
+        t = self.emps['trainer']
+        r = self.client.patch(f'/api/v1/org/employees/{t.id}/', {'department': self.dept.id, 'designation': self.desig.id,
+                              'phone': '9876543299'}, content_type=j, **self.auth('director'))
+        self.assertEqual(r.status_code, 200, r.content)
 
     def test_custom_role_changes_are_audited(self):
         """18 Dec 2026 gap fix: added roles and the access changes they cause are in the Audit Log;

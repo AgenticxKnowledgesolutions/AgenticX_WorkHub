@@ -98,27 +98,46 @@ class LeadWrite(DirectorWrite):
     message = 'Only the Director or the Admin can add departments and designations.'
 
 
-class DepartmentViewSet(viewsets.ModelViewSet):
+class _DeleteIfUnused:
+    """Owner, 21 Dec 2026: added roles, departments and designations can be edited and deleted.
+    Delete only when no employee (current or former) has it; otherwise hide it from the list instead."""
+    what = 'item'
+
+    def perform_destroy(self, instance):
+        used = Employee.objects.filter(**{self.used_by: instance})
+        if used.exists():
+            n = used.count()
+            names = ', '.join(used.order_by('full_name').values_list('full_name', flat=True)[:5])
+            raise ValidationError({'detail': f'{n} {"person has" if n == 1 else "people have"} this {self.what} '
+                                             f'({names}{", ..." if n > 5 else ""}). Change them to another {self.what} first, '
+                                             'or use "Hide from list" to keep their history.'})
+        instance.delete()
+
+
+class DepartmentViewSet(_DeleteIfUnused, viewsets.ModelViewSet):
     queryset = Department.objects.all().order_by('name')
     serializer_class = DepartmentSerializer
     permission_classes = [LeadWrite]
-    http_method_names = ['get', 'post', 'put', 'patch', 'head', 'options']
+    http_method_names = ['get', 'post', 'put', 'patch', 'delete', 'head', 'options']
+    what, used_by = 'department', 'department'
 
 
-class DesignationViewSet(viewsets.ModelViewSet):
+class DesignationViewSet(_DeleteIfUnused, viewsets.ModelViewSet):
     queryset = Designation.objects.all().order_by('title')
     serializer_class = DesignationSerializer
     permission_classes = [LeadWrite]
-    http_method_names = ['get', 'post', 'put', 'patch', 'head', 'options']
+    http_method_names = ['get', 'post', 'put', 'patch', 'delete', 'head', 'options']
+    what, used_by = 'designation', 'designation'
 
 
-class CustomRoleViewSet(viewsets.ModelViewSet):
+class CustomRoleViewSet(_DeleteIfUnused, viewsets.ModelViewSet):
     """Roles added by the Director/Admin (owner, 18 Dec 2026, option A). Each works like a built-in role.
-    Not deleted (people may hold them); changing "works like" updates everyone who has the role."""
+    Deleted only when nobody has it (owner, 21 Dec 2026); changing "works like" updates everyone who has the role."""
     queryset = CustomRole.objects.all().order_by('name')
     serializer_class = CustomRoleSerializer
     permission_classes = [LeadWrite]
-    http_method_names = ['get', 'post', 'put', 'patch', 'head', 'options']
+    http_method_names = ['get', 'post', 'put', 'patch', 'delete', 'head', 'options']
+    what, used_by = 'role', 'custom_role'
 
     def perform_update(self, serializer):
         role = serializer.save()

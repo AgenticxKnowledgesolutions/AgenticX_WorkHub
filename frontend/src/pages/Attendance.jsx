@@ -277,8 +277,8 @@ export default function Attendance() {
                     <span className="text-[10px] text-slate-400 block font-normal">{rec.employee_id_code}</span>
                   </td>}
                   {canSeeRegister && <td className="px-5 py-3.5 text-slate-500">{rec.department_name}</td>}
-                  <td className="px-5 py-3.5 font-mono text-slate-700">{ampm(rec.check_in_time) || '—'}</td>
-                  <td className="px-5 py-3.5 font-mono text-slate-700">{ampm(rec.check_out_time) || (rec.missed_check_out
+                  <td className="px-5 py-3.5 font-mono text-slate-700 whitespace-nowrap">{ampm(rec.check_in_time) || '—'}</td>
+                  <td className="px-5 py-3.5 font-mono text-slate-700 whitespace-nowrap">{ampm(rec.check_out_time) || (rec.missed_check_out
                     ? <span className="font-sans text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200" title="Checked in but never checked out. Use Correct to enter the time.">Missed check-out</span> : '—')}</td>
                   <td className="px-5 py-3.5"><LocationCell rec={rec} /></td>
                   <td className="px-5 py-3.5 font-semibold text-slate-800">{rec.total_hours} hrs</td>

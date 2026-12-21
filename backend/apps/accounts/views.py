@@ -10,8 +10,24 @@ from django.utils.encoding import force_str
 from django.utils.http import urlsafe_base64_decode
 from apps.audit.recorder import log_event
 from .models import User, DynamicRole
-from .security import client_ip, login_locked, record_login_failure, clear_login_failures, reset_allowed
+from .security import client_ip, login_locked, record_login_failure, clear_login_failures, reset_allowed, lock_message, \
+    change_pw_locked, record_change_pw_failure, clear_change_pw_failures
 from .serializers import UserSerializer, DynamicRoleSerializer
+
+def _tell_lock(user, what):
+    """Owner, 21 Dec 2026 ("fix all gap"): a paused login is reported to the Admin (who has the Audit Log)
+    and the Director; the Admin's own is reported to the Admin only (Admin matters stay private)."""
+    try:
+        from apps.notifications.services import notify
+        roles = ['admin'] if user.role == 'admin' else ['admin', 'director']
+        people = list(User.objects.filter(role__in=roles, is_active=True, is_active_employee=True))
+        for who in people:
+            hint = 'If it was not them, check the Audit Log.' if who.role == 'admin' else 'If it was not them, tell the Admin.'
+            notify([who], 'Login paused after wrong passwords', f'{user.get_full_name() or user.email} ({user.email}) {what} {hint}',
+                   'SECURITY', '/audit' if who.role == 'admin' else '/', 'WARNING', include_actor=True)
+    except Exception:
+        pass
+
 
 class LoginView(views.APIView):
     permission_classes = [permissions.AllowAny]
@@ -29,10 +45,14 @@ class LoginView(views.APIView):
         # Security fix 5 Dec 2026: lock after repeated wrong passwords; one general message so the
         # login page never tells a stranger whether an email belongs to someone here.
         ip = client_ip(request)
-        if login_locked(email, ip):
+        def locked_reply(left):
+            # Owner, 21 Dec 2026: 10-minute lock, and the sign-in page counts down the time left.
+            return Response({'detail': lock_message(left), 'code': 'login_locked', 'retry_after': left},
+                            status=status.HTTP_429_TOO_MANY_REQUESTS, headers={'Retry-After': str(left)})
+        left = login_locked(email, ip)
+        if left:
             log_event('Login blocked (locked)', 'Accounts', details=f'Email: {email}', request=request)
-            return Response({'detail': 'Too many wrong attempts. Please wait 15 minutes and try again, or ask the Director.'},
-                            status=status.HTTP_429_TOO_MANY_REQUESTS)
+            return locked_reply(left)
         failed = Response({'detail': 'Invalid email or password. If you have not set your password yet, use the link '
                                      'in your welcome email or ask the Director to resend it.'},
                           status=status.HTTP_401_UNAUTHORIZED)
@@ -42,23 +62,19 @@ class LoginView(views.APIView):
             User().set_password(password)   # same time as a real check, so the answer gives nothing away
             record_login_failure(email, ip)
             log_event('Login failed', 'Accounts', details=f'Unknown email: {email}', request=request)
-            return failed
+            left = login_locked(email, ip)
+            return locked_reply(left) if left else failed
 
         if not user.has_usable_password() or not user.check_password(password):
             just_locked = record_login_failure(email, ip)
             log_event('Login failed', 'Accounts', user.pk, user.email,
                       details='Password not set yet' if not user.has_usable_password() else 'Wrong password', request=request)
             if just_locked:
-                log_event('Login locked for 15 minutes', 'Accounts', user.pk, user.email,
+                log_event('Login locked for 10 minutes', 'Accounts', user.pk, user.email,
                           details='5 wrong passwords in a row', request=request)
-                try:
-                    from apps.notifications.services import notify
-                    notify(list(User.objects.filter(role='director', is_active=True)), 'Login locked after wrong passwords',
-                           f'{user.email} had 5 wrong passwords in a row, so that login is locked for 15 minutes. '
-                           'If it was not them, check the Audit Log.', 'SECURITY', '/audit', 'WARNING', include_actor=True)
-                except Exception:
-                    pass
-            return failed
+                _tell_lock(user, 'had 5 wrong passwords in a row, so that login is paused for 10 minutes.')
+            left = login_locked(email, ip)
+            return locked_reply(left) if left else failed
         clear_login_failures(email)
 
         if not user.is_active or not user.is_active_employee:
@@ -153,6 +169,8 @@ class SetPasswordView(views.APIView):
             return Response({'detail': err}, status=status.HTTP_400_BAD_REQUEST)
         user.set_password(password)  # also makes the link unusable (token depends on the password)
         user.save()
+        clear_login_failures(user.email)   # a new password ends a sign-in pause at once (21 Dec 2026)
+        clear_change_pw_failures(user)
         log_event('Password set (from link)', 'Accounts', user.pk, user.email, actor=user, request=request)
         Token.objects.filter(user=user).delete()
         return Response({'detail': 'Password set. You can now log in.', 'email': user.email})
@@ -196,8 +214,20 @@ class ChangePasswordView(views.APIView):
         user = request.user
         current = request.data.get('current_password', '')
         new = request.data.get('new_password', '')
+        # Owner, 21 Dec 2026: 5 wrong current passwords -> 10 minutes' pause, with the time left shown.
+        left = change_pw_locked(user)
+        if left:
+            return Response({'detail': lock_message(left), 'code': 'login_locked', 'retry_after': left},
+                            status=status.HTTP_429_TOO_MANY_REQUESTS, headers={'Retry-After': str(left)})
         if not user.check_password(current):
+            log_event('Change password: wrong current password', 'Accounts', user.pk, user.email, actor=user, request=request)
+            if record_change_pw_failure(user):
+                _tell_lock(user, 'typed a wrong current password 5 times in "Change password", so it is paused for 10 minutes.')
+                left = change_pw_locked(user)
+                return Response({'detail': lock_message(left), 'code': 'login_locked', 'retry_after': left},
+                                status=status.HTTP_429_TOO_MANY_REQUESTS, headers={'Retry-After': str(left)})
             return Response({'detail': 'Your current password is not correct.'}, status=status.HTTP_400_BAD_REQUEST)
+        clear_change_pw_failures(user)
         if current == new:
             return Response({'detail': 'The new password must be different from the current one.'}, status=status.HTTP_400_BAD_REQUEST)
         err = _password_errors(new, user)

@@ -7,6 +7,11 @@
     @apply text-slate-800 bg-slate-50 min-h-screen;
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
   }
+  /* Owner, 18 Dec 2026 (same look on every device): action buttons with an icon keep their label on one line
+     instead of breaking into "Add / Employee" on narrower screens. */
+  button:has(> svg) {
+    white-space: nowrap;
+  }
 }
 
 /* Custom polished scrollbar */

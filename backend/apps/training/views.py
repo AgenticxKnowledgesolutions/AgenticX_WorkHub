@@ -69,9 +69,8 @@ def find_conflicts(trainer, batch, day, start, end, exclude_id=None):
         if b_clash:
             problems.append(f'Batch {batch.batch_id} already has "{b_clash.topic}" '
                             f'{ampm(b_clash.start_time)}-{ampm(b_clash.end_time)} that day.')
-    on_leave = LeaveRequest.objects.filter(
-        employee=trainer, status='APPROVED', start_date__lte=day, end_date__gte=day,
-    ).exists()
+    on_leave = any(day.isoformat() not in (lv.revoked_dates or []) for lv in LeaveRequest.objects.filter(
+        employee=trainer, status='APPROVED', start_date__lte=day, end_date__gte=day))
     if on_leave:
         problems.append(f'{trainer.full_name} is on approved leave that day.')
     return problems
