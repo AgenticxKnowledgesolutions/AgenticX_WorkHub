@@ -190,6 +190,7 @@ def _delete_person_records(emp):
         Payslip.objects.filter(employee=emp).delete()
     ClassSchedule = _model('training.ClassSchedule')
     ClassSchedule.objects.filter(trainer=emp).delete()          # classes they were the trainer of
+    _model('tasks.Task').objects.filter(is_personal=True, created_by=emp).delete()   # their private to-dos
     emp.delete()                                                # attendance, leave, reports, salary... (cascade)
     if user is not None:
         user.delete()                                           # login, alerts

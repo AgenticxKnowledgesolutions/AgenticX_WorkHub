@@ -236,6 +236,8 @@ class BatchViewSet(viewsets.ModelViewSet):
         trainer = batch.assigned_trainers.filter(id=data.get('trainer_id') or 0).first()
         if not trainer:
             raise ValidationError({'detail': 'Please choose one of this batch\'s trainers.'})
+        if trainer.employment_status != 'ACTIVE':   # 22 Dec 2026 gap fix
+            raise ValidationError({'detail': f'{trainer.full_name} is no longer active. Choose another trainer of this batch.'})
 
         today = timezone.localdate()
         first_day = max(batch.start_date, today)
@@ -504,6 +506,8 @@ class ClassScheduleViewSet(viewsets.ModelViewSet):
             raise ValidationError({'detail': 'The substitute must be a trainer.'})
         if sub.id == cls.trainer_id:
             raise ValidationError({'detail': 'The substitute must be a different trainer.'})
+        if sub.employment_status != 'ACTIVE':   # 22 Dec 2026 gap fix
+            raise ValidationError({'detail': f'{sub.full_name} is no longer active.'})
         problems = find_conflicts(sub, None, cls.scheduled_date, cls.start_time, cls.end_time, exclude_id=cls.id)
         if problems:
             raise ValidationError({'detail': 'Substitute not available: ' + ' '.join(problems)})

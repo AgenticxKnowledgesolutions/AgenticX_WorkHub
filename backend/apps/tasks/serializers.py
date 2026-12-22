@@ -32,18 +32,34 @@ class TaskSerializer(serializers.ModelSerializer):
         # status only changes through the workflow buttons.
         read_only_fields = ['task_code', 'created_by', 'status', 'completed_at']
 
+    def validate_due_date(self, v):
+        # Owner "fix all logical gap" (21 Dec 2026): a new due date can't be in the past.
+        from django.utils import timezone
+        old = getattr(self.instance, 'due_date', None)
+        if v and v < timezone.localdate() and v != old:
+            raise serializers.ValidationError('The due date cannot be in the past.')
+        return v
+
     def get_my_permissions(self, obj):
-        from .views import can_manage_task, can_delete_task, is_assignee
+        from .views import can_manage_task, can_delete_task, can_review_task, can_cancel_task, is_assignee, _self_given
         request = self.context.get('request')
         if not request or not request.user.is_authenticated:
             return {}
         manage = can_manage_task(request.user, obj)
         assignee = is_assignee(request.user, obj)
+        reviewer = ''
+        if not obj.is_personal and _self_given(obj) and obj.created_by and obj.created_by.user_id:
+            reviewer = {'director': 'the Admin', 'manager': 'the Director'}.get(obj.created_by.user.role, '')
         return {
             'is_assignee': assignee,
             'can_manage': manage,
-            'can_approve': manage and not assignee,
-            'can_comment': manage or assignee,
+            'can_approve': can_review_task(request.user, obj),
+            'can_mark_done': obj.is_personal and assignee,
+            'can_edit': manage and obj.status not in ('COMPLETED', 'CANCELLED')
+                        and not (assignee and obj.status == 'SUBMITTED_FOR_REVIEW'),
+            'reviewed_by': reviewer,     # "the Admin" / "the Director" for a task given to yourself
+            'can_comment': manage or assignee or can_review_task(request.user, obj),
+            'can_cancel': not obj.is_personal and obj.status not in ('COMPLETED', 'CANCELLED') and can_cancel_task(request.user, obj),
             'can_delete': can_delete_task(request.user, obj),
         }
 

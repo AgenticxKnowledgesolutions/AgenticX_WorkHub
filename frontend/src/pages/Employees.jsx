@@ -521,7 +521,7 @@ export default function Employees() {
               <div><label className={label}>Reporting Manager</label>
                 <select className={input} value={form.reporting_manager} onChange={(e) => setForm({ ...form, reporting_manager: e.target.value })}>
                   <option value="">—</option>
-                  {employees.filter((x) => x.id !== form.id && x.employment_status === 'ACTIVE').map((x) => <option key={x.id} value={x.id}>{x.full_name}</option>)}
+                  {employees.filter((x) => x.id !== form.id && (x.employment_status === 'ACTIVE' || String(x.id) === String(form.reporting_manager))).map((x) => <option key={x.id} value={x.id}>{x.full_name}{x.employment_status !== 'ACTIVE' ? ' (no longer active)' : ''}</option>)}
                 </select>
               </div>
               <div className="sm:col-span-2 min-w-0"><label className={label}>Working hours *</label>

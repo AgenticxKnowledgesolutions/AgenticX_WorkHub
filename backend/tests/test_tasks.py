@@ -159,3 +159,102 @@ class TaskRulesTest(TestCase):
         csv_text = self.client.get('/api/v1/analytics/export/tasks/', **self.auth('intern')).content.decode()
         self.assertIn('T-intern', csv_text)
         self.assertNotIn('T-trainer', csv_text)
+
+    # ---------- tasks you give yourself (owner, 21 Dec 2026) ----------
+    def _mine(self, role, personal, title):
+        r = self.post('/api/v1/work/tasks/', role, {'title': title, 'description': 'x', 'due_date': DUE,
+                                                     'assignees': [self.emps[role].id], 'is_personal': personal})
+        self.assertEqual(r.status_code, 201, r.content)
+        return r.json()['id']
+
+    def _move_to_review(self, role, tid):
+        for step in ('acknowledge', 'start', 'submit-review'):
+            self.assertEqual(self.post(f'/api/v1/work/tasks/{tid}/{step}/', role).status_code, 200, step)
+
+    def test_personal_todo_is_private_and_closed_with_mark_as_done(self):
+        tid = self._mine('manager', True, 'My reminder')
+        self.assertIn('My reminder', self.visible('manager'))
+        for role in ('director', 'admin'):
+            self.assertNotIn('My reminder', self.visible(role))
+            self.assertEqual(self.client.get(f'/api/v1/work/tasks/{tid}/', **self.auth(role)).status_code, 404)
+        # no review steps
+        self.post(f'/api/v1/work/tasks/{tid}/acknowledge/', 'manager')
+        self.post(f'/api/v1/work/tasks/{tid}/start/', 'manager')
+        self.assertEqual(self.post(f'/api/v1/work/tasks/{tid}/submit-review/', 'manager').status_code, 400)
+        r = self.post(f'/api/v1/work/tasks/{tid}/mark-done/', 'manager')
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(r.json()['status'], 'COMPLETED')
+        # only for yourself; not counted on the org dashboard
+        r = self.post('/api/v1/work/tasks/', 'director', {'title': 'x', 'description': 'x', 'due_date': DUE,
+                                                          'assignees': [self.emps['trainer'].id], 'is_personal': True})
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(self.client.get('/api/v1/analytics/dashboard-overview/', **self.auth('director')).json()['tasks']['total'], 0)
+        # the Admin may keep a personal to-do too
+        self._mine('admin', True, 'Admin note')
+        self.assertNotIn('Admin note', self.visible('director'))
+
+    def test_directors_own_task_is_reviewed_by_the_admin(self):
+        tid = self._mine('director', False, 'Director own work')
+        self._move_to_review('director', tid)
+        # the Director can't approve, send back or edit their own work
+        self.assertEqual(self.post(f'/api/v1/work/tasks/{tid}/approve/', 'director').status_code, 403)
+        self.assertEqual(self.post(f'/api/v1/work/tasks/{tid}/request-rework/', 'director', {'reason': 'x'}).status_code, 403)
+        r = self.client.patch(f'/api/v1/work/tasks/{tid}/', {'due_date': str(date.today() + timedelta(days=30))},
+                              content_type='application/json', **self.auth('director'))
+        self.assertEqual(r.status_code, 400)
+        perms = self.client.get(f'/api/v1/work/tasks/{tid}/', **self.auth('director')).json()['my_permissions']
+        self.assertFalse(perms['can_approve'])
+        self.assertEqual(perms['reviewed_by'], 'the Admin')
+        # the Admin reviews it and gets the alert
+        from apps.notifications.alerts import build_alerts
+        self.assertTrue(any(a['key'] == 'tasks-review' for a in build_alerts(self.emps['admin'].user)))
+        self.assertFalse(any(a['key'] == 'tasks-review' for a in build_alerts(self.emps['director'].user)))
+        self.assertEqual(self.post(f'/api/v1/work/tasks/{tid}/request-rework/', 'admin', {'reason': 'Add totals'}).status_code, 200)
+        self.post(f'/api/v1/work/tasks/{tid}/start/', 'director')
+        self.post(f'/api/v1/work/tasks/{tid}/submit-review/', 'director')
+        self.assertEqual(self.post(f'/api/v1/work/tasks/{tid}/approve/', 'admin').status_code, 200)
+
+    def test_managers_own_task_is_reviewed_by_the_director(self):
+        tid = self._mine('manager', False, 'Manager own work')
+        self._move_to_review('manager', tid)
+        self.assertEqual(self.post(f'/api/v1/work/tasks/{tid}/request-rework/', 'manager', {'reason': 'x'}).status_code, 403)
+        self.assertEqual(self.post(f'/api/v1/work/tasks/{tid}/approve/', 'admin').status_code, 403)
+        self.assertEqual(self.post(f'/api/v1/work/tasks/{tid}/approve/', 'director').status_code, 200)
+
+    def test_self_task_gap_fixes(self):
+        """21 Dec 2026 "fix all gap": own "Needs review" task can't be cancelled/deleted after submitting;
+        the reviewer can comment and cancel; everyone may keep personal to-dos; the Audit Log has no titles."""
+        from apps.audit.models import AuditLog
+        tid = self._mine('director', False, 'Director report')
+        self._move_to_review('director', tid)
+        self.assertEqual(self.post(f'/api/v1/work/tasks/{tid}/cancel/', 'director', {'reason': 'x'}).status_code, 403)
+        self.assertEqual(self.client.delete(f'/api/v1/work/tasks/{tid}/', **self.auth('director')).status_code, 403)
+        self.assertEqual(self.post(f'/api/v1/work/tasks/{tid}/comment/', 'admin', {'comment': 'Looks good'}).status_code, 200)
+        self.assertEqual(self.post(f'/api/v1/work/tasks/{tid}/cancel/', 'admin', {'reason': 'Not needed'}).status_code, 200)
+        # before submitting, your own task can still be cancelled/deleted
+        t2 = self._mine('manager', False, 'Manager plan')
+        self.assertEqual(self.client.delete(f'/api/v1/work/tasks/{t2}/', **self.auth('manager')).status_code, 204)
+        # a trainer keeps a personal to-do, but still can't give tasks to others
+        r = self.post('/api/v1/work/tasks/', 'trainer', {'title': 'Buy markers', 'description': 'x', 'due_date': DUE,
+                                                         'assignees': [], 'is_personal': True})
+        self.assertEqual(r.status_code, 201, r.content)
+        pid = r.json()['id']
+        self.assertEqual(self.create('trainer', 'intern').status_code, 403)
+        self.assertEqual(self.post(f'/api/v1/work/tasks/{pid}/mark-done/', 'trainer').status_code, 200)
+        self.assertFalse(AuditLog.objects.filter(target_label__icontains='Buy markers').exists())
+        self.assertTrue(AuditLog.objects.filter(action='Personal to-do created').exists())
+        self.assertEqual(self.client.delete(f'/api/v1/work/tasks/{pid}/', **self.auth('trainer')).status_code, 204)
+
+    def test_who_a_task_can_be_given_to(self):
+        """21 Dec 2026 "fix all logical gap": active people only; never the Admin; a Manager not to the
+        Director; no past due dates."""
+        self.assertEqual(self.create('director', 'admin').status_code, 400)
+        self.assertEqual(self.create('manager', 'director').status_code, 400)
+        Employee.objects.filter(pk=self.emps['intern'].pk).update(employment_status='RESIGNED')
+        r = self.create('director', 'intern')
+        self.assertEqual(r.status_code, 400)
+        self.assertIn('not active', r.json()['detail'])
+        r = self.post('/api/v1/work/tasks/', 'director', {'title': 'Old', 'description': 'x',
+                      'due_date': str(date.today() - timedelta(days=1)), 'assignees': [self.emps['trainer'].id]})
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(self.create('director', 'manager').status_code, 201)

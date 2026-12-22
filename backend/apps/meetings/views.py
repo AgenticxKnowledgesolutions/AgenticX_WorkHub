@@ -131,6 +131,10 @@ class MeetingActionItemViewSet(viewsets.ModelViewSet):
             raise ValidationError({'detail': f'Already converted to task {item.converted_task.task_code}.'})
         if item.assignee.employment_status != 'ACTIVE':
             raise ValidationError({'detail': f'{item.assignee.full_name} is not active.'})
+        from apps.tasks.views import assignee_problem
+        problem = assignee_problem(request.user, [item.assignee], get_employee(request.user))
+        if problem:
+            raise ValidationError({'detail': problem + ' Keep it as a meeting action point instead.'})
         m = item.meeting
         with transaction.atomic():
             task = Task.objects.create(

@@ -163,6 +163,7 @@ export const api = {
   startTask: (id) => request(`/work/tasks/${id}/start/`, { method: 'POST' }),
   submitReviewTask: (id, notes) => request(`/work/tasks/${id}/submit-review/`, { method: 'POST', body: JSON.stringify({ notes }) }),
   requestReworkTask: (id, reason) => request(`/work/tasks/${id}/request-rework/`, { method: 'POST', body: JSON.stringify({ reason }) }),
+  markTaskDone: (id) => request(`/work/tasks/${id}/mark-done/`, { method: 'POST' }),
   approveTask: (id, feedback) => request(`/work/tasks/${id}/approve/`, { method: 'POST', body: JSON.stringify({ feedback }) }),
   deleteTask: (id) => request(`/work/tasks/${id}/`, { method: 'DELETE' }),
   cancelTask: (id, reason) => request(`/work/tasks/${id}/cancel/`, { method: 'POST', body: JSON.stringify({ reason }) }),

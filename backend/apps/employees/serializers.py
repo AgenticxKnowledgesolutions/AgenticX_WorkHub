@@ -95,6 +95,18 @@ class DesignationSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(_already(qs, 'designation', v))
         return v
 
+    def validate_department(self, dept):
+        # Owner "fix all logical gap" (21 Dec 2026): moving a job title to a department must not leave
+        # people with it in another department. "Any department" (empty) is always fine.
+        if dept and self.instance is not None and self.instance.department_id != dept.pk:
+            clash = Employee.objects.filter(designation=self.instance).exclude(department=dept).exclude(department__isnull=True)
+            if clash.exists():
+                names = ', '.join(clash.order_by('full_name').values_list('full_name', flat=True)[:5])
+                raise serializers.ValidationError(
+                    f'{clash.count()} person(s) with this designation are in another department ({names}). '
+                    f'Change their department first, or keep this designation for "Any department".')
+        return dept
+
     def create(self, data):
         if not data.get('code'):
             data['code'] = _auto_code('DES', data['title'], Designation)
@@ -264,4 +276,7 @@ class EmployeeSerializer(serializers.ModelSerializer):
         mgr = attrs.get('reporting_manager')
         if mgr and self.instance and mgr.pk == self.instance.pk:
             raise serializers.ValidationError({'reporting_manager': 'An employee cannot report to themselves.'})
+        if mgr and mgr.employment_status != 'ACTIVE' and getattr(self.instance, 'reporting_manager_id', None) != mgr.pk:
+            # 22 Dec 2026 gap fix: a new "Reports to" must be someone still working here.
+            raise serializers.ValidationError({'reporting_manager': f'{mgr.full_name} is no longer active. Choose someone else.'})
         return attrs

@@ -48,6 +48,8 @@ class Task(models.Model):
     completed_at = models.DateTimeField(null=True, blank=True)
     created_by = models.ForeignKey(Employee, on_delete=models.SET_NULL, null=True, blank=True, related_name='tasks_created')
     assignees = models.ManyToManyField(Employee, related_name='assigned_tasks', blank=True)
+    # Personal to-do (owner, 21 Dec 2026): given to yourself, seen only by you, closed with "Mark as done", no review.
+    is_personal = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

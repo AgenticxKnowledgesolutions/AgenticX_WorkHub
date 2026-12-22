@@ -267,6 +267,9 @@ class EmployeeViewSet(viewsets.ModelViewSet):
             if not active:
                 Token.objects.filter(user=user).delete()  # logged out everywhere, at once
 
+        if old.get('employment_status') == 'ACTIVE' and emp.employment_status != 'ACTIVE':
+            from .leaving import handle_leaving   # owner "fix all gap", 22 Dec 2026
+            handle_leaving(emp, request_user)
         changes = [FIELD_LABELS[f] for f, v in old.items() if getattr(emp, f) != v]
         if user and user.role_name() != old_role_name:
             changes.append(f'Role: {user.role_name()}')
@@ -292,7 +295,7 @@ class EmployeeViewSet(viewsets.ModelViewSet):
         slips = Payslip.objects.filter(employee=emp, run__status='FINALIZED').count()
         if slips:
             blocks.append(f'{slips} finalised salary slip(s)')
-        open_tasks = Task.objects.filter(assignees=emp).exclude(status__in=['COMPLETED', 'CANCELLED']).distinct()
+        open_tasks = Task.objects.filter(assignees=emp, is_personal=False).exclude(status__in=['COMPLETED', 'CANCELLED']).distinct()
         alone = [t for t in open_tasks.prefetch_related('assignees') if t.assignees.count() == 1]
         if alone:
             warnings.append(f'{len(alone)} open task(s) given only to them will have nobody assigned: '
@@ -364,6 +367,8 @@ class EmployeeViewSet(viewsets.ModelViewSet):
                         pass
                 DocumentFile.objects.filter(owner_employee=emp).delete()
                 Payslip.objects.filter(employee=emp).delete()            # draft slips only (finalised ones block)
+                from apps.tasks.models import Task
+                Task.objects.filter(is_personal=True, created_by=emp).delete()   # their private to-dos (21 Dec 2026)
                 emp.delete()
                 if target is not None:
                     target.delete()

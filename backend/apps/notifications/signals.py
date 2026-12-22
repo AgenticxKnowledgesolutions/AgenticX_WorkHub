@@ -69,7 +69,12 @@ def task_saved(sender, instance, created, raw=False, **kw):
     if _changed(t, 'status'):
         if t.status == 'SUBMITTED_FOR_REVIEW':
             who = ', '.join(a.full_name for a in assignees) or 'An assignee'
-            notify([user_of(t.created_by), *leaders()], f'Task submitted for review: {t.task_code}',
+            giver = user_of(t.created_by)
+            reviewers = [giver, *leaders()]
+            # Owner, 21 Dec 2026: the Director's own task is reviewed by the Admin.
+            if giver and giver.role == 'director' and any(a.id == t.created_by_id for a in assignees):
+                reviewers = leaders('admin')
+            notify(reviewers, f'Task submitted for review: {t.task_code}',
                    f'{who} submitted "{t.title}" for your review.', 'TASK', '/tasks')
         elif t.status == 'COMPLETED':
             notify(assignees, f'Task approved: {t.task_code}', f'"{t.title}" was approved and closed.', 'TASK', '/tasks', 'SUCCESS')

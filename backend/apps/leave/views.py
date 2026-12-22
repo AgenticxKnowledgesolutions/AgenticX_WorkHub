@@ -405,6 +405,8 @@ class LeaveRequestViewSet(viewsets.ModelViewSet):
         with transaction.atomic():
             leave_req = LeaveRequest.objects.select_for_update().get(pk=self.get_object().pk)
             self._check_reviewable(request, leave_req)
+            if leave_req.employee.employment_status != 'ACTIVE':   # 22 Dec 2026 gap fix
+                raise ValidationError({'detail': f'{leave_req.employee.full_name} is no longer active, so this leave cannot be approved.'})
             approve_leave(leave_req, request.user, (request.data.get('remarks') or '').strip() or 'Approved')
 
         # Logic-gap fix (2 Dec 2026): a trainer's classes during the leave need a substitute.
@@ -597,6 +599,8 @@ class CompOffViewSet(viewsets.ModelViewSet):
             raise PermissionDenied('The Admin must grant your own compensatory off.')
         if self.request.user.role == 'director' and data['employee'].user_id and data['employee'].user.role == 'admin':
             raise PermissionDenied("The Admin records their own compensatory off.")
+        if data['employee'].employment_status != 'ACTIVE':   # 22 Dec 2026 gap fix
+            raise ValidationError({'detail': f"{data['employee'].full_name} is no longer active."})
         if data['earned_on'] > timezone.localdate():
             raise ValidationError({'detail': 'Choose the off day they already worked (today or earlier).'})
         from apps.attendance.holidays import is_working_day
@@ -715,6 +719,8 @@ class WFHRequestViewSet(viewsets.ModelViewSet):
                 raise PermissionDenied('You cannot approve or reject your own work-from-home request.')
             if _is_director(wfh.employee) and request.user.role != 'admin':
                 raise PermissionDenied("Only the Admin approves the Director's work from home.")
+            if approve and wfh.employee.employment_status != 'ACTIVE':   # 22 Dec 2026 gap fix
+                raise ValidationError({'detail': f'{wfh.employee.full_name} is no longer active, so this cannot be approved.'})
             wfh.status = 'APPROVED' if approve else 'REJECTED'
             wfh.reviewed_by = request.user
             wfh.review_remarks = remarks or ('Approved' if approve else '')

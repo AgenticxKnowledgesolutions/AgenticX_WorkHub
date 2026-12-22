@@ -465,6 +465,16 @@ class EmployeeRulesTest(TestCase):
                               'phone': '9876543299'}, content_type=j, **self.auth('director'))
         self.assertEqual(r.status_code, 200, r.content)
 
+    def test_designation_move_keeps_departments_matching(self):
+        """21 Dec 2026: a designation can't be moved to a department when people with it are elsewhere."""
+        other = Department.objects.create(name='Accounts', code='DEPT-ACC')
+        j = 'application/json'
+        r = self.client.patch(f'/api/v1/org/designations/{self.desig.id}/', {'department': other.id}, content_type=j, **self.auth('director'))
+        self.assertEqual(r.status_code, 400)
+        self.assertIn('another department', str(r.json()))
+        r = self.client.patch(f'/api/v1/org/designations/{self.desig.id}/', {'department': None}, content_type=j, **self.auth('director'))
+        self.assertEqual(r.status_code, 200, r.content)
+
     def test_custom_role_changes_are_audited(self):
         """18 Dec 2026 gap fix: added roles and the access changes they cause are in the Audit Log;
         /auth/me gives the current role so the menu can refresh."""

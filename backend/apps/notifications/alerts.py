@@ -93,7 +93,7 @@ def build_alerts(user):
             out.append(_a('tasks-today', f'{_plural(due_today, "task")} due today', 'Submit for review before the day ends.', '/tasks'))
         rework = mine.filter(status='REWORK_REQUIRED').count()
         if rework:
-            out.append(_a('tasks-rework', f'{_plural(rework, "task")} need rework', 'The Director sent these back with feedback.', '/tasks'))
+            out.append(_a('tasks-rework', f'{_plural(rework, "task")} need rework', 'They were sent back with feedback. Open them to see what to change.', '/tasks'))
 
         # Meetings today
         meetings = (Meeting.objects.filter(Q(participants=me) | Q(organizer=me), is_cancelled=False,
@@ -180,11 +180,17 @@ def build_alerts(user):
                           'Until it is set, office check-in is not checked against the office. Open Attendance and use "Office location".',
                           '/attendance', 'WARNING', 'ATTENDANCE'))
 
-    if role == 'director':
-        to_approve = Task.objects.filter(status='SUBMITTED_FOR_REVIEW').count()
+    if role in ('director', 'admin'):
+        # Only the tasks this person may approve (owner, 21 Dec 2026: nobody reviews their own work;
+        # the Director's own tasks go to the Admin).
+        from apps.tasks.views import can_review_task
+        to_approve = sum(1 for t in Task.objects.filter(status='SUBMITTED_FOR_REVIEW', is_personal=False)
+                         .select_related('created_by__user').prefetch_related('assignees') if can_review_task(user, t))
         if to_approve:
             out.append(_a('tasks-review', f'{_plural(to_approve, "task")} waiting for your approval',
                           'Approve or send back for rework.', '/tasks', 'WARNING'))
+
+    if role == 'director':
         to_review = DailyReport.objects.filter(reviewed_at__isnull=True, report_date__gte=today - timedelta(days=7)).count()
         if to_review:
             out.append(_a('reports-review', f'{_plural(to_review, "daily report")} to review',

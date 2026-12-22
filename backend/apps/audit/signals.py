@@ -71,6 +71,11 @@ def _connect(model, module, ignore):
     def after(sender, instance, created, raw=False, **kw):
         if raw:
             return
+        if getattr(instance, 'is_personal', False):
+            # Personal to-dos are private (owner, 21 Dec 2026): only that one exists, no title or details.
+            if created:
+                log_event('Personal to-do created', module, instance.pk, f'{instance.task_code} (personal)')
+            return
         now = _snapshot(instance, ignore)
         if created:
             log_event(f'{name} created', module, instance.pk, _label(instance),
@@ -82,6 +87,9 @@ def _connect(model, module, ignore):
             log_event(f'{name} updated', module, instance.pk, _label(instance), changes=diff)
 
     def deleted(sender, instance, **kw):
+        if getattr(instance, 'is_personal', False):
+            log_event('Personal to-do deleted', module, instance.pk, f'{instance.task_code} (personal)')
+            return
         log_event(f'{name} deleted', module, instance.pk, _label(instance))
 
     uid = f'audit_{model._meta.label_lower}'

@@ -22,7 +22,7 @@ class DashboardOverviewView(views.APIView):
         active_employees = Employee.objects.filter(employment_status='ACTIVE').count()
 
         # Tasks breakdown
-        all_tasks = Task.objects.all()
+        all_tasks = Task.objects.filter(is_personal=False)   # personal to-dos are private (21 Dec 2026)
         tasks_total = all_tasks.count()
         tasks_in_progress = all_tasks.filter(status='IN_PROGRESS').count()
         tasks_review = all_tasks.filter(status='SUBMITTED_FOR_REVIEW').count()
@@ -117,7 +117,8 @@ class ExportTasksCSVView(views.APIView):
         writer.writerow(['Task Code', 'Title', 'Category', 'Priority', 'Status', 'Assignees', 'Due Date', 'Completed At'])
 
         # Same visibility as the Tasks page: Director/Admin get all, others only their own.
-        tasks = Task.objects.prefetch_related('assignees').all()
+        from apps.tasks.views import visible_tasks
+        tasks = visible_tasks(request.user, Task.objects.prefetch_related('assignees').all())   # others' personal to-dos left out
         if not (request.user.is_superuser or request.user.role in ('director', 'admin')):
             me = getattr(request.user, 'employee', None)
             tasks = tasks.filter(Q(assignees=me) | Q(created_by=me)).distinct() if me else tasks.none()

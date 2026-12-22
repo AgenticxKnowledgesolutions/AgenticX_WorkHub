@@ -65,6 +65,11 @@ class BatchSerializer(serializers.ModelSerializer):
             not_trainers = [t.full_name for t in trainers if not (t.user and t.user.role == 'trainer')]
             if not_trainers:
                 raise serializers.ValidationError({'detail': f'Only trainers can be assigned to a batch: {", ".join(not_trainers)}.'})
+            # 22 Dec 2026 gap fix: people who left can't be newly added (ones already on the batch stay).
+            already = set(self.instance.assigned_trainers.values_list('id', flat=True)) if self.instance else set()
+            gone = [t.full_name for t in trainers if t.employment_status != 'ACTIVE' and t.id not in already]
+            if gone:
+                raise serializers.ValidationError({'detail': f'No longer active, so they can\'t be added: {", ".join(gone)}.'})
         return attrs
 
 
@@ -103,6 +108,8 @@ class ClassScheduleSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError({'detail': 'Topic is required.'})
         if start and end and end <= start:
             raise serializers.ValidationError({'detail': 'End time must be after start time.'})
+        if trainer and trainer.employment_status != 'ACTIVE' and (self.instance is None or self.instance.trainer_id != trainer.id):
+            raise serializers.ValidationError({'detail': f'{trainer.full_name} is no longer active. Choose another trainer.'})
         if batch and trainer and not batch.assigned_trainers.filter(id=trainer.id).exists():
             raise serializers.ValidationError({'detail': f'{trainer.full_name} is not assigned to batch {batch.batch_id}. Assign the trainer to the batch first.'})
         if batch and day and not (batch.start_date <= day <= batch.end_date):

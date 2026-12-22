@@ -37,7 +37,8 @@ export default function TaskManager() {
   const { user, isDirector } = useAuth();
   // Only the Director and Managers/Team Leads create tasks. Admin views only.
   const isAdmin = user?.role === 'admin';
-  const canCreate = isDirector || isAdmin || user?.role === 'manager'; // Admin: tasks for the Director only (10 Dec 2026)
+  const canCreate = isDirector || isAdmin || user?.role === 'manager'; // gives tasks to others; Admin: to the Director only (10 Dec 2026)
+  // Everyone else may keep personal to-dos (owner, 21 Dec 2026).
   const [employees, setEmployees] = useState([]);
   const [tasks, setTasks] = useState([]);
   const [viewMode, setViewMode] = useState('kanban'); // 'kanban' or 'table'
@@ -57,6 +58,10 @@ export default function TaskManager() {
   const [priority, setPriority] = useState('MEDIUM');
   const [dueDate, setDueDate] = useState(new Date().toLocaleDateString('en-CA'));
   const [assigneeId, setAssigneeId] = useState('');
+  // A task for yourself (owner, 21 Dec 2026): personal to-do (private, Mark as done) or needs review.
+  const [selfKind, setSelfKind] = useState('personal');
+  const [me, setMe] = useState(null);
+  const reviewerOfMine = user?.role === 'director' ? 'the Admin' : user?.role === 'manager' ? 'the Director' : '';
 
   useEffect(() => {
     loadTasks();
@@ -66,7 +71,12 @@ export default function TaskManager() {
     if (!canCreate) return;
     api.getEmployees().then((res) => {
       const list = res.results || res || [];
-      setEmployees(isAdmin ? list.filter((e) => e.user_role === 'director' && e.employment_status === 'ACTIVE') : list);
+      const mine = list.find((e) => e.employee_id && e.employee_id === user?.employee_id) || null;
+      setMe(mine);
+      // Only people who can receive a task (21 Dec 2026): active, never the Admin; a Manager not the Director.
+      const others = list.filter((e) => (!mine || e.id !== mine.id) && e.employment_status === 'ACTIVE' && e.user_role !== 'admin'
+        && !(user?.role === 'manager' && e.user_role === 'director'));
+      setEmployees(isAdmin ? others.filter((e) => e.user_role === 'director') : others);
     }).catch(() => setEmployees([]));
   }, [canCreate]);
 
@@ -95,14 +105,18 @@ export default function TaskManager() {
     }
     try {
       // The server creates the task code and records you as the creator.
+      const forMe = assigneeId === 'me';
+      const personal = forMe && (selfKind === 'personal' || !reviewerOfMine);
       await api.createTask({
         title,
         description,
         category,
         priority,
         due_date: dueDate,
-        assignees: [parseInt(assigneeId)],
+        assignees: forMe ? (me ? [me.id] : []) : [parseInt(assigneeId)],
+        is_personal: personal,
       });
+      if (forMe) ui.toast.success(personal ? 'Personal to-do added. Only you can see it.' : `Task added. When you submit it, ${reviewerOfMine} reviews it.`);
       setIsCreateModalOpen(false);
       setTitle('');
       setDescription('');
@@ -123,6 +137,7 @@ export default function TaskManager() {
   };
 
   const handleAcknowledge = (id) => runStep(() => api.acknowledgeTask(id));
+  const handleMarkDone = (id) => runStep(() => api.markTaskDone(id));
   const handleStart = (id) => runStep(() => api.startTask(id));
   const handleSubmitReview = async (id) => {
     const notes = await ui.prompt({
@@ -227,12 +242,12 @@ export default function TaskManager() {
             </button>
           </div>
 
-          {canCreate && <button
-            onClick={() => setIsCreateModalOpen(true)}
+          {<button
+            onClick={() => { if (!canCreate) setAssigneeId('me'); setIsCreateModalOpen(true); }}
             className="px-4 py-2 rounded-xl text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white shadow-md shadow-blue-900/30 transition-all flex items-center gap-1.5"
           >
             <Plus className="w-4 h-4" />
-            <span>Create Task</span>
+            <span>{canCreate ? 'Create Task' : 'New to-do'}</span>
           </button>}
         </div>
       </div>
@@ -279,8 +294,11 @@ export default function TaskManager() {
                       className="bg-white p-3.5 rounded-xl border border-slate-200 shadow-xs hover:shadow-md hover:border-blue-400 cursor-pointer transition-all space-y-2 group"
                     >
                       <div className="flex items-center justify-between">
-                        <span className="font-mono text-[10px] font-bold text-blue-600 bg-blue-50 px-1.5 py-0.5 rounded">
-                          {task.task_code}
+                        <span className="flex items-center gap-1">
+                          <span className="font-mono text-[10px] font-bold text-blue-600 bg-blue-50 px-1.5 py-0.5 rounded">
+                            {task.task_code}
+                          </span>
+                          {task.is_personal && <span className="text-[10px] font-bold text-violet-700 bg-violet-50 px-1.5 py-0.5 rounded" title="Only you can see this">Personal</span>}
                         </span>
                         <Badge variant={task.priority} size="xs">{task.priority}</Badge>
                       </div>
@@ -372,6 +390,7 @@ export default function TaskManager() {
                 <span className="text-xs text-slate-500">Priority:</span>
                 <Badge variant={selectedTask.priority}>{selectedTask.priority}</Badge>
               </div>
+              {selectedTask.is_personal && <span className="text-[11px] font-bold text-violet-700 bg-violet-50 px-2 py-0.5 rounded">Personal to-do · only you can see it</span>}
               <div className="flex items-center gap-2 text-xs text-slate-600">
                 <span>Due: <strong>{niceDate(selectedTask.due_date)}</strong></span>
               </div>
@@ -395,6 +414,14 @@ export default function TaskManager() {
                   const st = selectedTask.status;
                   const btn = 'px-3.5 py-1.5 rounded-lg text-xs font-bold shadow-sm';
                   const items = [];
+                  if (selectedTask.is_personal) {
+                    // Personal to-do: only "Mark as done" (and delete); no review steps.
+                    if (p.can_mark_done && !['COMPLETED', 'CANCELLED'].includes(st)) items.push(
+                      <button key="done" onClick={() => handleMarkDone(selectedTask.id)} className={`${btn} bg-emerald-600 hover:bg-emerald-700 text-white`}>Mark as done</button>);
+                    if (p.can_delete) items.push(
+                      <button key="delete" onClick={() => handleDeleteTask(selectedTask)} className="px-3.5 py-1.5 rounded-lg text-xs font-bold bg-white border border-rose-200 text-rose-700 hover:bg-rose-50 inline-flex items-center gap-1"><Trash2 className="w-3.5 h-3.5" /> Delete</button>);
+                    return items.length ? items : <span className="text-xs text-slate-500 italic">This to-do is done.</span>;
+                  }
                   if (p.is_assignee && st === 'ASSIGNED') items.push(
                     <button key="ack" onClick={() => handleAcknowledge(selectedTask.id)} className={`${btn} bg-blue-600 hover:bg-blue-700 text-white`}>Acknowledge Task</button>);
                   if (p.is_assignee && ['ACKNOWLEDGED', 'REWORK_REQUIRED', 'PENDING'].includes(st)) items.push(
@@ -404,7 +431,9 @@ export default function TaskManager() {
                   if (p.can_approve && st === 'SUBMITTED_FOR_REVIEW') items.push(
                     <button key="approve" onClick={() => handleApprove(selectedTask.id)} className={`${btn} bg-emerald-600 hover:bg-emerald-700 text-white`}>Approve &amp; Complete</button>,
                     <button key="rework" onClick={() => handleRequestRework(selectedTask.id)} className={`${btn} bg-rose-600 hover:bg-rose-700 text-white`}>Request Rework</button>);
-                  if (p.can_manage && !['COMPLETED', 'CANCELLED'].includes(st)) items.push(
+                  if (p.is_assignee && p.reviewed_by && st === 'SUBMITTED_FOR_REVIEW') items.push(
+                    <span key="who" className="text-xs text-slate-600 self-center">Waiting for {p.reviewed_by} to review your work.</span>);
+                  if (p.can_cancel) items.push(
                     <button key="cancel" onClick={() => handleCancelTask(selectedTask.id)} className="px-3.5 py-1.5 rounded-lg text-xs font-bold bg-slate-200 hover:bg-slate-300 text-slate-700">Cancel Task</button>);
                   if (p.can_delete) items.push(
                     <button key="delete" onClick={() => handleDeleteTask(selectedTask)} className="px-3.5 py-1.5 rounded-lg text-xs font-bold bg-white border border-rose-200 text-rose-700 hover:bg-rose-50 inline-flex items-center gap-1"><Trash2 className="w-3.5 h-3.5" /> Delete Task</button>);
@@ -463,7 +492,7 @@ export default function TaskManager() {
       <Modal
         isOpen={isCreateModalOpen}
         onClose={() => setIsCreateModalOpen(false)}
-        title="Create New Task"
+        title={canCreate ? 'Create New Task' : 'New personal to-do'}
       >
         <form onSubmit={handleCreateTask} className="space-y-4">
           <div>
@@ -526,13 +555,14 @@ export default function TaskManager() {
               <input
                 type="date"
                 required
+                min={new Date().toLocaleDateString('en-CA')}
                 value={dueDate}
                 onChange={(e) => setDueDate(e.target.value)}
                 className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg"
               />
             </div>
 
-            <div>
+            {canCreate && <div>
               <label className="block text-xs font-bold text-slate-700 mb-1">Primary Assignee</label>
               <select
                 value={assigneeId}
@@ -540,14 +570,35 @@ export default function TaskManager() {
                 className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg"
               >
                 <option value="">Select a person...</option>
+                {me && <option value="me">Myself</option>}
                 {employees.map((emp) => (
                   <option key={emp.id} value={emp.id}>
                     {emp.full_name}{emp.designation_title ? ` (${emp.designation_title})` : ''}
                   </option>
                 ))}
               </select>
-            </div>
+            </div>}
           </div>
+
+          {!canCreate && (
+            <p className="text-[11px] text-slate-600 bg-violet-50 border border-violet-100 rounded-lg p-2.5">
+              A personal to-do is only for you: nobody else can see it. Close it yourself with "Mark as done".
+            </p>
+          )}
+
+          {canCreate && assigneeId === 'me' && (
+            <div className="space-y-2">
+              <p className="text-xs font-bold text-slate-700">A task for yourself</p>
+              {[['personal', 'Personal to-do', 'Only you can see it. Close it yourself with "Mark as done". No review.'],
+                ...(reviewerOfMine ? [['review', 'Needs review', `When you submit it, ${reviewerOfMine} approves it or sends it back for rework.`]] : [])]
+                .map(([k, t, d]) => (
+                  <label key={k} className={`flex items-start gap-2.5 p-3 rounded-lg border cursor-pointer ${selfKind === k || !reviewerOfMine ? 'border-blue-400 bg-blue-50/60' : 'border-slate-200 hover:bg-slate-50'}`}>
+                    <input type="radio" name="selfKind" className="mt-0.5" checked={selfKind === k || !reviewerOfMine} onChange={() => setSelfKind(k)} />
+                    <span><span className="block text-xs font-bold text-slate-800">{t}</span><span className="block text-[11px] text-slate-500">{d}</span></span>
+                  </label>
+                ))}
+            </div>
+          )}
 
           <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
             <button
