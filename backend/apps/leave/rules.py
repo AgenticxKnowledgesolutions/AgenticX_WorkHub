@@ -33,6 +33,22 @@ def working_days(start, end):
     return wd(start, end)
 
 
+def days_text(start, end, skip=()):
+    """Owner, 23 Dec 2026: the real days in words, without Sundays, holidays or given-back days.
+    Days next to each other are joined: '21 Dec to 23 Dec, 26 Dec'. Falls back to the From-To range."""
+    from datetime import timedelta
+    days = [d for d in working_days(start, end) if d.isoformat() not in set(skip or ())]
+    if not days:
+        return f'{start:%d %b}' + (f' to {end:%d %b}' if end != start else '')
+    runs = [[days[0], days[0]]]
+    for d in days[1:]:
+        if d - runs[-1][1] == timedelta(days=1):
+            runs[-1][1] = d
+        else:
+            runs.append([d, d])
+    return ', '.join(f'{a:%d %b}' + (f' to {b:%d %b}' if b != a else '') for a, b in runs)
+
+
 def request_days(req, paid_only=False):
     """Working days of a leave request that still count (revoked days removed).
     paid_only: only the days that use the request's own leave type (Loss-of-Pay days and

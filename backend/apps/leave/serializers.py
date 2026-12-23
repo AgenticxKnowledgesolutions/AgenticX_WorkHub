@@ -1,5 +1,28 @@
+from datetime import timedelta
+
 from rest_framework import serializers
 from .models import LeaveType, LeaveBalance, LeaveRequest, CompOffCredit, WFHRequest
+
+
+class DayListMixin:
+    """Owner, 23 Dec 2026: show only the real leave / WFH days (no Sundays, holidays or given-back days)
+    instead of the whole From–To range. Holidays are read once per list, not once per row."""
+
+    def _off_days(self):
+        root = self.root
+        if not hasattr(root, '_holiday_dates'):
+            from apps.attendance.models import Holiday
+            root._holiday_dates = set(Holiday.objects.values_list('date', flat=True))
+        return root._holiday_dates
+
+    def get_leave_dates(self, obj):
+        off, skip = self._off_days(), set(getattr(obj, 'revoked_dates', None) or [])
+        out, d = [], obj.start_date
+        while d <= obj.end_date and len(out) < 400:
+            if d.weekday() != 6 and d not in off and d.isoformat() not in skip:
+                out.append(d.isoformat())
+            d += timedelta(days=1)
+        return out
 
 class LeaveTypeSerializer(serializers.ModelSerializer):
     class Meta:
@@ -15,7 +38,8 @@ class LeaveBalanceSerializer(serializers.ModelSerializer):
         model = LeaveBalance
         fields = '__all__'
 
-class LeaveRequestSerializer(serializers.ModelSerializer):
+class LeaveRequestSerializer(DayListMixin, serializers.ModelSerializer):
+    leave_dates = serializers.SerializerMethodField()
     employee_name = serializers.CharField(source='employee.full_name', read_only=True)
     employee_id_code = serializers.CharField(source='employee.employee_id', read_only=True)
     leave_type_name = serializers.CharField(source='leave_type.name', read_only=True)
@@ -63,7 +87,8 @@ class CompOffCreditSerializer(serializers.ModelSerializer):
         return emp.full_name if emp else (u.get_full_name() or u.email)
 
 
-class WFHRequestSerializer(serializers.ModelSerializer):
+class WFHRequestSerializer(DayListMixin, serializers.ModelSerializer):
+    leave_dates = serializers.SerializerMethodField()
     employee_name = serializers.CharField(source='employee.full_name', read_only=True)
     employee_id_code = serializers.CharField(source='employee.employee_id', read_only=True)
     reviewed_by_name = serializers.SerializerMethodField()

@@ -54,16 +54,108 @@ class LogicGapTest(TestCase):
         self.assertEqual(self.client.get('/api/v1/attendance-mgmt/holidays/', **self.auth('intern')).status_code, 200)
         self.assertEqual(self.client.post('/api/v1/attendance-mgmt/holidays/', {'date': str(mon + timedelta(days=1)), 'name': 'x'},
                                           content_type='application/json', **self.auth('intern')).status_code, 403)
-        # Leave Mon-Tue counts only Tuesday.
-        r = self.client.post('/api/v1/leave-mgmt/requests/', {'leave_type': self.cl.id, 'start_date': str(mon),
-                             'end_date': str(mon + timedelta(days=1)), 'reason': 'x', 'allow_lop': True},
+        # Leave Mon-Tue: first a message that Monday is a holiday (owner, 23 Dec 2026), then it counts only Tuesday.
+        body = {'leave_type': self.cl.id, 'start_date': str(mon), 'end_date': str(mon + timedelta(days=1)),
+                'reason': 'x', 'allow_lop': True}
+        r = self.client.post('/api/v1/leave-mgmt/requests/', body, content_type='application/json', **self.auth('intern'))
+        self.assertEqual(r.status_code, 400, r.content)
+        self.assertEqual(r.json()['code'], 'holidays_in_range')
+        self.assertIn('Festival', r.json()['detail'])
+        self.assertEqual(r.json()['days'], [str(mon + timedelta(days=1))])
+        # Only the holiday chosen: told no leave is needed.
+        r = self.client.post('/api/v1/leave-mgmt/requests/', {**body, 'end_date': str(mon), 'holidays_ok': True},
+                             content_type='application/json', **self.auth('intern'))
+        self.assertEqual(r.json().get('code'), 'only_holidays', r.content)
+        r = self.client.post('/api/v1/leave-mgmt/requests/', {**body, 'holidays_ok': True},
                              content_type='application/json', **self.auth('intern'))
         self.assertEqual(r.status_code, 201, r.content)
         self.assertEqual(float(r.json()['total_days']), 1)
+        # The list shows only the leave day, not the holiday.
+        self.assertEqual(r.json()['leave_dates'], [str(mon + timedelta(days=1))])
+        lst = self.client.get('/api/v1/leave-mgmt/requests/', **self.auth('intern')).json()
+        rows = lst['results'] if isinstance(lst, dict) else lst
+        self.assertEqual(rows[0]['leave_dates'], [str(mon + timedelta(days=1))])
         # No Loss of Pay for not checking in on the holiday.
         with mock.patch.object(no_checkin, 'START_DATE', mon):
             no_checkin.mark_no_checkin(now=timezone.make_aware(datetime.combine(mon + timedelta(days=1), time(1, 0))), force=True)
         self.assertFalse(LeaveRequest.objects.filter(auto_marked=True, start_date=mon).exists())
+
+    def test_holiday_message_gaps_23_dec(self):
+        """23 Dec 2026 gap fixes: WFH gets the holiday message too; the holiday message comes after the
+        other checks; people are told when a holiday changes their leave."""
+        from apps.leave.models import WFHRequest
+        from apps.notifications.models import Notification
+        mon = next_weekday(TODAY, 0)
+        tue = mon + timedelta(days=1)
+        Holiday.objects.create(date=tue, name='Festival')
+        url = '/api/v1/leave-mgmt/wfh/'
+        body = {'start_date': str(mon), 'end_date': str(mon + timedelta(days=2)), 'reason': 'x'}
+        r = self.client.post(url, body, content_type='application/json', **self.auth('intern'))
+        self.assertEqual(r.json().get('code'), 'holidays_in_range', r.content)
+        self.assertIn('Work from home is applied only', r.json()['detail'])
+        r = self.client.post(url, {**body, 'start_date': str(tue), 'end_date': str(tue)},
+                             content_type='application/json', **self.auth('intern'))
+        self.assertEqual(r.json().get('code'), 'only_holidays')
+        r = self.client.post(url, {**body, 'holidays_ok': True}, content_type='application/json', **self.auth('intern'))
+        self.assertEqual(r.status_code, 201, r.content)
+        self.assertEqual(r.json()['total_days'], 2)
+        self.assertEqual(r.json()['leave_dates'], [str(mon), str(mon + timedelta(days=2))])
+        # Leave on the same dates: the "work from home" clash is shown, not the holiday message.
+        r = self.client.post('/api/v1/leave-mgmt/requests/', {'leave_type': self.cl.id, 'start_date': str(mon),
+                             'end_date': str(mon + timedelta(days=2)), 'reason': 'x'},
+                             content_type='application/json', **self.auth('intern'))
+        self.assertEqual(r.json().get('code'), 'wfh_on_leave_days', r.content)
+        WFHRequest.objects.all().delete()
+        # A holiday added inside an approved leave / removed again: the person is told both times.
+        thu = mon + timedelta(days=3)
+        LeaveRequest.objects.create(employee=self.emps['trainer'], leave_type=self.cl, start_date=mon + timedelta(days=2),
+                                    end_date=thu, total_days=2, reason='x', status='APPROVED')
+        r = self.client.post('/api/v1/attendance-mgmt/holidays/', {'date': str(thu), 'name': 'Onam'},
+                             content_type='application/json', **self.auth('admin'))
+        self.assertEqual(r.status_code, 201, r.content)
+        n = Notification.objects.filter(recipient=self.emps['trainer'].user, title='Your leave is shorter').first()
+        self.assertIsNotNone(n)
+        self.assertIn('Onam', n.message)
+        h = Holiday.objects.get(date=thu)
+        self.assertEqual(self.client.delete(f'/api/v1/attendance-mgmt/holidays/{h.id}/', **self.auth('admin')).status_code, 204)
+        self.assertTrue(Notification.objects.filter(recipient=self.emps['trainer'].user,
+                                                    title='A day was added back to your leave').exists())
+
+    def test_holiday_break_alerts_and_wording_23_dec(self):
+        """23 Dec 2026 gap fixes: a break added / removed together gives ONE alert per person; leave
+        alerts name only the real days, not the holiday."""
+        from apps.notifications.models import Notification
+        mon = next_weekday(TODAY, 0)
+        trainer = self.emps['trainer']
+        lv = LeaveRequest.objects.create(employee=trainer, leave_type=self.cl, start_date=mon,
+                                         end_date=mon + timedelta(days=4), total_days=5, reason='x', status='APPROVED')
+        r = self.client.post('/api/v1/attendance-mgmt/holidays/', {'date': str(mon + timedelta(days=1)),
+                             'end_date': str(mon + timedelta(days=3)), 'name': 'Break', 'kind': 'COMPANY'},
+                             content_type='application/json', **self.auth('admin'))
+        self.assertEqual(r.status_code, 201, r.content)
+        alerts = Notification.objects.filter(recipient=trainer.user, title='Your leave is shorter')
+        self.assertEqual(alerts.count(), 1)
+        self.assertIn('are now holidays (Break)', alerts[0].message)
+        self.assertIn('now 2 day(s)', alerts[0].message)
+        ids = list(Holiday.objects.filter(name='Break').values_list('id', flat=True))
+        self.assertEqual(self.client.post('/api/v1/attendance-mgmt/holidays/remove/', {'ids': ids},
+                                          content_type='application/json', **self.auth('intern')).status_code, 403)
+        r = self.client.post('/api/v1/attendance-mgmt/holidays/remove/', {'ids': ids},
+                             content_type='application/json', **self.auth('admin'))
+        self.assertEqual(r.json(), {'removed': 3})
+        back = Notification.objects.filter(recipient=trainer.user, title='Days were added back to your leave')
+        self.assertEqual(back.count(), 1)
+        lv.refresh_from_db()
+        self.assertEqual(float(lv.total_days), 5)
+        # Approval alert names only the working days around a holiday.
+        Holiday.objects.create(date=mon + timedelta(days=2), name='Festival')
+        lv2 = LeaveRequest.objects.create(employee=self.emps['intern'], leave_type=self.cl, start_date=mon + timedelta(days=7),
+                                          end_date=mon + timedelta(days=9), total_days=3, reason='x', status='PENDING')
+        Holiday.objects.create(date=mon + timedelta(days=8), name='Festival 2')
+        lv2.status = 'REJECTED'; lv2.review_remarks = 'No'; lv2.save()
+        msg = Notification.objects.filter(recipient=self.emps['intern'].user, title='Leave not approved').first().message
+        d1, d3 = mon + timedelta(days=7), mon + timedelta(days=9)
+        self.assertIn(f'{d1:%d %b}, {d3:%d %b}', msg)
 
     def test_holiday_inside_wfh_changes_its_day_count(self):
         """21 Dec 2026 gap fix: a holiday added or removed inside a WFH request changes its number of days."""

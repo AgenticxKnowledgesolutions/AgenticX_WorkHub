@@ -1465,6 +1465,11 @@ function MonthView({ monthStart, setMonthStart, mode, setMode, allClasses, filte
     const m = {};
     leave.forEach((r) => {
       if (r.end_date < first || r.start_date > last) return;
+      // 23 Dec 2026 gap fix: only the real leave days (no Sundays, holidays or given-back days).
+      if (Array.isArray(r.leave_dates)) {
+        r.leave_dates.forEach((key) => { m[`${r.employee}|${key}`] = r.half_day ? 'half' : 'full'; });
+        return;
+      }
       const revoked = new Set(r.revoked_dates || []);
       for (let d = new Date(`${r.start_date}T00:00:00`); fmt(d) <= r.end_date; d.setDate(d.getDate() + 1)) {
         const key = fmt(d);

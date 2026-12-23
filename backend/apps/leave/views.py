@@ -19,6 +19,28 @@ from apps.accounts.permissions import (
 )
 
 
+
+def _holiday_check(request, start, end, days, what):
+    """Owner, 23 Dec 2026: when the chosen dates include holidays, say so; the request is only for the
+    working days. Asked once (400 code holidays_in_range); the page resends with holidays_ok: true.
+    Only holidays chosen -> code only_holidays."""
+    from apps.attendance.holidays import holiday_map
+    hols = sorted(holiday_map(start, end).items())
+    if not hols:
+        return
+    hol_txt = ', '.join(f'{d:%a %d %b} ({name})' for d, name in hols)
+    verb = 'is a holiday' if len(hols) == 1 else 'are holidays'
+    if not days:
+        raise ValidationError({'detail': f'{hol_txt} {verb}, so no {what} is needed. Choose working days only.',
+                               'code': 'only_holidays'})
+    if str(request.data.get('holidays_ok', '')).lower() in ('true', '1', 'yes'):
+        return
+    n = len(days)
+    raise ValidationError({
+        'detail': f'{hol_txt} {verb} already. {what[0].upper() + what[1:]} is applied only for the working days: '
+                  f'{", ".join(f"{d:%a %d %b}" for d in days)} ({n} day{"" if n == 1 else "s"}).',
+        'code': 'holidays_in_range', 'days': [d.isoformat() for d in days]})
+
 def working_days(start, end):
     """Dates from start to end (inclusive) that are working days. Sunday is the weekly off.
     Public holidays / company leave days are added when the Holidays module is built."""
@@ -323,6 +345,7 @@ class LeaveRequestViewSet(viewsets.ModelViewSet):
             raise ValidationError({'detail': 'A half-day leave is for one date only. Choose the same From and To date.'})
         days = working_days(start, end)
         if not days:
+            _holiday_check(self.request, start, end, days, 'leave')
             raise ValidationError({'detail': 'The selected dates have no working days (Sunday and holidays are off).'})
         weight = 0.5 if half else 1
         total = Decimal(len(days)) * Decimal(str(weight))
@@ -347,6 +370,7 @@ class LeaveRequestViewSet(viewsets.ModelViewSet):
 
         if not leave_type.is_active:
             raise ValidationError({'detail': f'{leave_type.name} can no longer be applied for.'})
+        _holiday_check(self.request, start, end, days, 'leave')   # 23 Dec 2026: after the other checks
         lop, comp = [], []
         if leave_type.code == rules.CL_CODE:
             _, problem = rules.cl_plan(employee, start.year, extra_days=days, weight=weight)
@@ -686,6 +710,7 @@ class WFHRequestViewSet(viewsets.ModelViewSet):
                                                  'choose tomorrow or a later date.', 'code': 'wfh_too_late'})
         days = working_days(start, end)
         if not days:
+            _holiday_check(self.request, start, end, days, 'work from home')
             raise ValidationError({'detail': 'The selected dates have no working days (Sunday and holidays are off).'})
         if WFHRequest.objects.filter(employee=employee, status__in=['PENDING', 'APPROVED'],
                                      start_date__lte=end, end_date__gte=start).exists():
@@ -696,6 +721,7 @@ class WFHRequestViewSet(viewsets.ModelViewSet):
         problem = rules.wfh_problem(employee, days)
         if problem:
             raise ValidationError({'detail': problem})
+        _holiday_check(self.request, start, end, days, 'work from home')   # 23 Dec 2026 gap fix
         if self.request.user.role == 'admin':
             # Owner, 9 Dec 2026: the Admin's work from home needs no approval.
             serializer.save(employee=employee, total_days=len(days), status='APPROVED', reviewed_by=self.request.user,
@@ -703,7 +729,7 @@ class WFHRequestViewSet(viewsets.ModelViewSet):
             return
         wfh = serializer.save(employee=employee, total_days=len(days), status='PENDING')
         from apps.notifications.services import notify, leaders
-        when = f'{start:%d %b}' + (f' to {end:%d %b}' if end != start else '')
+        when = rules.days_text(start, end)   # 23 Dec 2026: only the real days
         notify(leaders('admin') if self.request.user.role == 'director' else leaders('director', 'admin'), f'WFH request: {employee.full_name}', f'{when} ({len(days)} day(s)). {wfh.reason[:120]}',
                'LEAVE', '/leave?tab=wfh', 'WARNING')
 
@@ -736,7 +762,7 @@ class WFHRequestViewSet(viewsets.ModelViewSet):
                                             f'after checking in from home. Reason: {wfh.review_remarks}').strip()
                     rec.save(update_fields=['correction_notes'])
         from apps.notifications.services import notify
-        when = f'{wfh.start_date:%d %b}' + (f' to {wfh.end_date:%d %b}' if wfh.end_date != wfh.start_date else '')
+        when = rules.days_text(wfh.start_date, wfh.end_date)
         notify([wfh.employee], f'Work from home {"approved" if approve else "not approved"}', f'{when}. {wfh.review_remarks}',
                'LEAVE', '/leave?tab=wfh', 'SUCCESS' if approve else 'WARNING')
         data = WFHRequestSerializer(wfh).data

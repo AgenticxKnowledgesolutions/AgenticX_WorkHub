@@ -105,7 +105,8 @@ def leave_saved(sender, instance, created, raw=False, **kw):
     if raw:
         return
     lv = instance
-    days = f'{_d(lv.start_date)}' + (f' to {_d(lv.end_date)}' if lv.end_date != lv.start_date else '')
+    from apps.leave.rules import days_text
+    days = days_text(lv.start_date, lv.end_date, lv.revoked_dates)   # 23 Dec 2026: no holidays in the text
     kind = lv.leave_type.name if lv.leave_type_id else 'Leave'
     if created and lv.status == 'PENDING':
         extra = f' {lv.affected_classes_count} class(es) are affected.' if lv.affected_classes_count else ''

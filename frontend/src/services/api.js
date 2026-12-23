@@ -201,6 +201,7 @@ export const api = {
   getHolidays: (year) => request(`/attendance-mgmt/holidays/${year ? `?year=${year}` : ''}`),
   addHoliday: (data) => request('/attendance-mgmt/holidays/', { method: 'POST', body: JSON.stringify(data) }),
   deleteHoliday: (id) => request(`/attendance-mgmt/holidays/${id}/`, { method: 'DELETE' }),
+  removeHolidays: (ids) => request('/attendance-mgmt/holidays/remove/', { method: 'POST', body: JSON.stringify({ ids }) }),
   getPublicHolidays: (year) => request(`/attendance-mgmt/holidays/public/?year=${year}`),
   loadPublicHolidays: (year) => request('/attendance-mgmt/holidays/public/', { method: 'POST', body: JSON.stringify({ year }) }),
   getClassProblems: () => request('/training/classes/problems/'),

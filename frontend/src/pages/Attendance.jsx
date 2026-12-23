@@ -578,7 +578,8 @@ function HolidaysCard({ canEdit }) {
   const remove = async (g) => {
     const when = g.items.length > 1 ? `${fmtD(g.from)} to ${fmtD(g.to)} (${g.items.length} days)` : fmtD(g.from);
     if (!(await ui.confirm({ title: 'Remove this holiday?', message: `${g.name}: ${when}. ${g.items.length > 1 ? 'These become normal working days' : 'It becomes a normal working day'} again.`, confirmText: 'Remove', danger: true }))) return;
-    try { for (const h of g.items) await api.deleteHoliday(h.id); load(); } catch (err) { ui.toast.error(err.message); load(); }
+    // 23 Dec 2026: a whole break is removed in one go (one alert per person whose leave changes).
+    try { await api.removeHolidays(g.items.map((h) => h.id)); load(); } catch (err) { ui.toast.error(err.message); load(); }
   };
   // Days in a row with the same name (Sundays in between allowed) show as one line, e.g. a Christmas break.
   const groups = [];

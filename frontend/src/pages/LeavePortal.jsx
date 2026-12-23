@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import { niceDate, niceRange, niceDays } from '../utils/dates';
+import { niceDate, niceRange, niceDays, niceDayList } from '../utils/dates';
 import { api } from '../services/api';
 import { ui } from '../components/DialogProvider';
 import Badge from '../components/Badge';
@@ -88,7 +88,7 @@ export default function LeavePortal() {
     }
   };
 
-  const handleApply = async (e, allowLop = false) => {
+  const handleApply = async (e, allowLop = false, holidaysOk = false) => {
     if (e) e.preventDefault();
     try {
       // The server fills in who is applying and counts the working days.
@@ -99,6 +99,7 @@ export default function LeavePortal() {
         half_day: halfDay,
         reason,
         ...(allowLop ? { allow_lop: true } : {}),
+        ...(holidaysOk ? { holidays_ok: true } : {}),
       });
       // Owner, 9 Dec 2026: the Admin's leave needs no approval; the Director's goes to the Admin.
       if (user?.role === 'admin') ui.toast.success('Leave recorded (no approval needed).');
@@ -110,6 +111,16 @@ export default function LeavePortal() {
       setHalfDay('');
       loadLeaveData();
     } catch (err) {
+      if (err.code === 'holidays_in_range' && !holidaysOk) {
+        // Owner, 23 Dec 2026: the dates include holidays; leave is only for the working days.
+        const ok = await ui.confirm({
+          title: 'Your dates include a holiday',
+          message: `${err.message}\n\nApply for these days?`,
+          confirmText: 'Apply for working days',
+        });
+        if (ok) handleApply(null, allowLop, true);
+        return;
+      }
       if (err.code === 'cl_insufficient' && !allowLop) {
         // Not enough Casual Leave (owner, 1 Dec 2026): offer the extra days as Loss of Pay.
         const ok = await ui.confirm({
@@ -117,7 +128,7 @@ export default function LeavePortal() {
           message: `${err.message}\n\nApply like this?${err.message.includes('Loss of Pay') ? ' LOP days are unpaid.' : ''}`,
           confirmText: err.message.includes('Loss of Pay') ? 'Apply with LOP' : 'Apply',
         });
-        if (ok) handleApply(null, true);
+        if (ok) handleApply(null, true, holidaysOk);
         return;
       }
       ui.toast.error(err.message);
@@ -153,7 +164,7 @@ export default function LeavePortal() {
   const handleCancel = async (req) => {
     const ok = await ui.confirm({
       title: 'Cancel leave request?',
-      message: `${req.leave_type_name}: ${niceRange(req.start_date, req.end_date)} (${niceDays(req.total_days)})`,
+      message: `${req.leave_type_name}: ${niceDayList(req.leave_dates, req.start_date, req.end_date)} (${niceDays(req.total_days)})`,
       confirmText: 'Cancel Request', cancelText: 'Keep Request', danger: true,
     });
     if (!ok) return;
@@ -189,6 +200,8 @@ export default function LeavePortal() {
   // Revoke approved leave (owner, 28 Nov 2026): the person came to work, so the chosen days
   // are returned to their leave balance.
   const leaveDaysLeft = (req) => {
+    // 23 Dec 2026 gap fix: the server's list already leaves out Sundays, holidays and given-back days.
+    if (Array.isArray(req.leave_dates)) return req.leave_dates;
     const out = [];
     const revoked = new Set(req.revoked_dates || []);
     const d = new Date(`${req.start_date}T00:00:00`);
@@ -319,7 +332,7 @@ export default function LeavePortal() {
                     <span className="text-[10px] text-slate-400 block font-normal">{req.employee_id_code}</span>
                   </td>}
                   <td className="px-5 py-3.5 font-medium text-slate-700">{req.leave_type_name} ({req.leave_type_code})</td>
-                  <td className="px-5 py-3.5 text-slate-600">{req.half_day ? <>{niceDate(req.start_date)}<span className="block text-[10px] font-semibold text-amber-700">Half day: {req.half_day === 'FIRST' ? 'first half (morning)' : 'second half (afternoon)'}</span></> : niceRange(req.start_date, req.end_date)}</td>
+                  <td className="px-5 py-3.5 text-slate-600">{req.half_day ? <>{niceDate(req.start_date)}<span className="block text-[10px] font-semibold text-amber-700">Half day: {req.half_day === 'FIRST' ? 'first half (morning)' : 'second half (afternoon)'}</span></> : niceDayList(req.leave_dates, req.start_date, req.end_date)}</td>
                   <td className="px-5 py-3.5 font-semibold text-slate-800 whitespace-nowrap">{niceDays(req.total_days)}
                     {(req.lop_days > 0 || req.comp_days > 0) && <span className="block text-[10px] font-bold text-rose-600">{splitLabel(req)}</span>}
                     {req.auto_marked && <span className="inline-block mt-0.5 text-[10px] font-bold px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200" title="Marked automatically after 5 PM because there was no check-in">No check-in</span>}
@@ -382,13 +395,25 @@ export default function LeavePortal() {
         {wfhForm && (
           <form className="space-y-4" onSubmit={async (e) => {
             e.preventDefault();
-            try {
-              await api.applyWfh(wfhForm);
-              ui.toast.success(user?.role === 'admin' ? 'Work from home recorded (no approval needed).'
-                : user?.role === 'director' ? 'Work from home requested. The Admin will review it.' : 'Work from home requested. The Director/Admin will review it.');
-              setWfhForm(null);
-              loadLeaveData();
-            } catch (err) { ui.toast.error(err.message); }
+            const send = async (holidaysOk) => {
+              try {
+                await api.applyWfh(holidaysOk ? { ...wfhForm, holidays_ok: true } : wfhForm);
+                ui.toast.success(user?.role === 'admin' ? 'Work from home recorded (no approval needed).'
+                  : user?.role === 'director' ? 'Work from home requested. The Admin will review it.' : 'Work from home requested. The Director/Admin will review it.');
+                setWfhForm(null);
+                loadLeaveData();
+              } catch (err) {
+                if (err.code === 'holidays_in_range' && !holidaysOk) {
+                  // 23 Dec 2026 gap fix: same holiday message as leave.
+                  const ok = await ui.confirm({ title: 'Your dates include a holiday', message: `${err.message}\n\nApply for these days?`,
+                    confirmText: 'Apply for working days' });
+                  if (ok) send(true);
+                  return;
+                }
+                ui.toast.error(err.message);
+              }
+            };
+            send(false);
           }}>
             <p className="text-xs font-bold text-indigo-700 bg-indigo-50 border border-indigo-100 rounded-lg px-3 py-2">{WFH_SUB}: work online from home or any other place.</p>
             <p className="text-[11px] text-slate-500">Apply in advance. For today, apply at least 30 minutes before your start time and before checking in. On a WFH day, choose "Work from home" when you check in.
@@ -485,7 +510,7 @@ export default function LeavePortal() {
       >
         <div className="space-y-4">
           <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 text-xs space-y-1">
-            <p><strong>Duration:</strong> {selectedRequest?.start_date} to {selectedRequest?.end_date} ({selectedRequest?.total_days} days){selectedRequest?.half_day ? ` • ${selectedRequest.half_day_label}` : ''}</p>
+            <p><strong>Dates:</strong> {niceDayList(selectedRequest?.leave_dates, selectedRequest?.start_date, selectedRequest?.end_date)} ({niceDays(selectedRequest?.total_days)}){selectedRequest?.half_day ? ` • ${selectedRequest.half_day_label}` : ''}</p>
             {selectedRequest?.comp_days > 0 && <p className="text-emerald-700 font-semibold">Includes {selectedRequest.comp_days} day(s) Compensatory Off: {(selectedRequest.comp_dates || []).join(', ')}</p>}
             {selectedRequest?.lop_days > 0 && <p className="text-rose-700 font-semibold">Includes {selectedRequest.lop_days} day(s) Loss of Pay (not enough Casual Leave): {(selectedRequest.lop_dates || []).join(', ')}</p>}
             <p><strong>Reason:</strong> {selectedRequest?.reason}</p>
@@ -806,7 +831,7 @@ function WfhTable({ rows, canManage, myCode, reload }) {
             return (
               <tr key={r.id} className="hover:bg-slate-50/70">
                 <td className="px-5 py-3 font-bold text-slate-900">{r.employee_name}<span className="text-[10px] text-slate-400 block font-normal">{r.employee_id_code}</span></td>
-                <td className="px-5 py-3 text-slate-600">{range(r.start_date, r.end_date)}</td>
+                <td className="px-5 py-3 text-slate-600">{niceDayList(r.leave_dates, r.start_date, r.end_date)}</td>
                 <td className="px-5 py-3 font-semibold">{r.total_days} d</td>
                 <td className="px-5 py-3 text-slate-600 max-w-[260px]">{r.reason}{r.review_remarks && <span className="block text-[10px] text-slate-400">Note: {r.review_remarks}</span>}</td>
                 <td className="px-5 py-3"><Badge variant={r.status}>{r.status}</Badge></td>

@@ -427,7 +427,7 @@ class HolidayViewSet(viewsets.ModelViewSet):
         from django.db import transaction
         from rest_framework.exceptions import ValidationError
         from apps.training.models import ClassSchedule
-        from .holidays import holiday_added
+        from .holidays import holiday_added, alerts_together
         ser = HolidaySerializer(data=request.data)
         ser.is_valid(raise_exception=True)
         start = ser.validated_data['date']
@@ -447,7 +447,7 @@ class HolidayViewSet(viewsets.ModelViewSet):
             d += timedelta(days=1)
         if not days:
             raise ValidationError({'detail': 'These days are already holidays (or Sundays).'})
-        with transaction.atomic():
+        with transaction.atomic(), alerts_together():   # 23 Dec 2026: one alert per person for a break
             for day in days:
                 Holiday.objects.create(date=day, name=ser.validated_data['name'], kind=ser.validated_data.get('kind', 'PUBLIC'),
                                        created_by=request.user)
@@ -480,6 +480,25 @@ class HolidayViewSet(viewsets.ModelViewSet):
         with transaction.atomic():
             instance.delete()
             holiday_removed(day, self.request.user)
+
+    @action(detail=False, methods=['post'], url_path='remove')
+    def remove_many(self, request):
+        """POST {ids: [...]}: remove several holiday days together (a whole break), so each person whose
+        leave changes gets one alert, not one per day (23 Dec 2026 gap fix). Director/Admin."""
+        from django.db import transaction
+        from .holidays import holiday_removed, alerts_together
+        ids = request.data.get('ids') or []
+        if not isinstance(ids, list) or not ids:
+            return Response({'detail': 'Choose the holiday days to remove.'}, status=400)
+        rows = list(Holiday.objects.filter(pk__in=ids).order_by('date'))
+        if not rows:
+            return Response({'detail': 'These holidays were already removed.'}, status=404)
+        with transaction.atomic(), alerts_together():
+            for h in rows:
+                day = h.date
+                h.delete()
+                holiday_removed(day, request.user)
+        return Response({'removed': len(rows)})
 
 
 class LopStartView(viewsets.ViewSet):
